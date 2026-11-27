@@ -16,6 +16,7 @@ export function CardTile({
   fields = [],
   selected = false,
   picked = false,
+  selecting = false,
   onPick,
   edit,
   labels,
@@ -31,6 +32,7 @@ export function CardTile({
   fields?: FieldDef[]
   selected?: boolean
   picked?: boolean
+  selecting?: boolean
   onPick?: (card: CardData, e: MouseEvent) => boolean
   edit: boolean
   labels: Label[]
@@ -60,7 +62,7 @@ export function CardTile({
       aria-label={card.title}
       {...attributes}
       {...listeners}
-      aria-pressed={picked ? true : attributes['aria-pressed']}
+      aria-pressed={selecting ? picked : attributes['aria-pressed']}
       tabIndex={0}
       onClick={(e) => {
         if (!onPick?.(card, e)) onOpen(card)

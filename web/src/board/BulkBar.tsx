@@ -1,6 +1,6 @@
 import type { MessageKey } from '@/i18n'
 import { t } from '@/i18n'
-import { archiveCards, moveCards, setOnCards, type Undo } from '@/board/bulk'
+import { archiveCards, moveCards, setOnCards, type Outcome } from '@/board/bulk'
 import type { BoardPerson, CardData, Label, ListData } from '@/board/types'
 import { isObserver } from '@/roles'
 import { displayName } from '@/ui/names'
@@ -14,6 +14,7 @@ export function BulkBar({
   picked,
   run,
   onClear,
+  onChanged,
 }: {
   base: string
   lists: ListData[]
@@ -22,19 +23,18 @@ export function BulkBar({
   picked: number[]
   run: (fn: () => Promise<unknown>) => Promise<boolean>
   onClear: () => void
+  onChanged: () => void
 }) {
   const toast = useToast()
-  const cards = lists.flatMap((l) => l.cards).filter((c) => picked.includes(c.id))
+  const chosen = new Set(picked)
+  const cards = lists.flatMap((l) => l.cards).filter((c) => chosen.has(c.id))
 
-  const act = async (done: MessageKey, work: (cards: CardData[]) => Promise<Undo>) => {
-    let undo: Undo | null = null
-    const ok = await run(async () => {
-      undo = await work(cards)
-    })
-    if (!ok) return
+  const act = async (done: MessageKey, work: (cards: CardData[]) => Promise<Outcome>) => {
+    const outcome = await work(cards)
     onClear()
-    const back = undo
-    toast(t(done, { n: cards.length }), back ? () => void run(back) : undefined)
+    onChanged()
+    if (outcome.error) await run(() => Promise.reject(outcome.error))
+    if (outcome.done) toast(t(done, { n: outcome.done }), () => void run(outcome.undo))
   }
 
   const pick = (value: string, then: (id: number) => void) => {

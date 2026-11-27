@@ -59,6 +59,7 @@ export function BoardLists({
   aging,
   selected,
   picked = [],
+  selecting = false,
   onPick,
   after,
 }: {
@@ -85,6 +86,7 @@ export function BoardLists({
   aging?: Aging
   selected?: number | null
   picked?: number[]
+  selecting?: boolean
   onPick?: (card: CardData, e: MouseEvent) => boolean
   after?: ReactNode
 }) {
@@ -206,7 +208,7 @@ export function BoardLists({
                 >
                   <SortableContext items={l.cards.map((c) => `c:${c.id}`)} strategy={verticalListSortingStrategy}>
                     {l.cards.map((c) => (
-                      <CardTile key={c.id} card={c} base={base} fields={fields} selected={selected === c.id} picked={picked.includes(c.id)} onPick={onPick} edit={edit} labels={labels} people={people} onOpen={onOpenCard} onQuickEdit={onQuickEdit} onToggleDone={onToggleDone} onVote={onVote} age={ageLevel(c, aging)} />
+                      <CardTile key={c.id} card={c} base={base} fields={fields} selected={selected === c.id} picked={picked.includes(c.id)} selecting={selecting} onPick={onPick} edit={edit} labels={labels} people={people} onOpen={onOpenCard} onQuickEdit={onQuickEdit} onToggleDone={onToggleDone} onVote={onVote} age={ageLevel(c, aging)} />
                     ))}
                   </SortableContext>
                 </ListColumn>

@@ -178,6 +178,8 @@ export function BoardPage({ company, id, cardId, me, go, view = 'board' }: { com
     setSelecting(false)
   }
 
+  useEffect(() => clearPicked(), [view])
+
   const keys = useBoardKeys({
     lists: view === 'board' ? shownLists : [],
     edit: Boolean(board?.can.edit),
@@ -442,7 +444,7 @@ export function BoardPage({ company, id, cardId, me, go, view = 'board' }: { com
       )}
       {view === 'dashboard' && <Dashboard board={board} lists={shownLists} />}
       {view === 'board' && edit && (picked.length > 0 || selecting) && (
-        <BulkBar base={base} lists={shownLists} labels={board.labels} people={board.people} picked={picked} run={run} onClear={clearPicked} />
+        <BulkBar base={base} lists={board.lists} labels={board.labels} people={board.people} picked={picked} run={run} onClear={clearPicked} onChanged={reload} />
       )}
       {view === 'board' && (
         <BoardLists
@@ -469,6 +471,7 @@ export function BoardPage({ company, id, cardId, me, go, view = 'board' }: { com
         onQuickEdit={(card, el) => setPop({ kind: 'quick', at: anchorOf(el), card })}
         selected={keys.selected}
         picked={picked}
+        selecting={selecting}
         onPick={
           edit
             ? (c, e) => {
