@@ -17,6 +17,7 @@ import { fieldText, type FieldDef, type FieldValue } from '@/card/fieldTypes'
 import { FieldControl } from '@/card/Fields'
 import { fromInputs, toDateInput, toTimeInput } from '@/card/dates'
 import { appendAfter } from '@/board/order'
+import { eachAtOnce, moveCards } from '@/board/bulk'
 import { columns, csv, nextSort, rows as toRows, shownByDefault, sortRows, type Column, type Row, type Sort } from '@/table/table'
 
 type Run = (fn: () => Promise<unknown>) => Promise<boolean>
@@ -97,16 +98,7 @@ export function TableView({
   const patch = (card: CardData, body: Record<string, unknown>) => run(() => api('PATCH', `${base}/cards/${card.id}`, body))
   const move = (card: CardData, list: number) => run(() => api('POST', `${base}/cards/${card.id}/move`, { list_id: list, after: appendAfter(board.lists, list, card.id) }))
   const setField = (card: CardData, f: FieldDef, value: FieldValue | null) => run(() => api('PUT', `${base}/cards/${card.id}/fields/${f.id}`, { value }))
-  const moveAll = async (cards: CardData[], list: number) => {
-    const moving = new Set(cards.map((c) => c.id))
-    const rest = (board.lists.find((l) => l.id === list)?.cards ?? []).filter((c) => !moving.has(c.id))
-    let after: number | null = rest.length ? rest[rest.length - 1].id : null
-    for (const c of cards) {
-      await api('POST', `${base}/cards/${c.id}/move`, { list_id: list, after })
-      after = c.id
-    }
-  }
-  const eachAtOnce = (cards: CardData[], call: (c: CardData) => Promise<unknown>) => Promise.all(cards.map(call))
+  const moveAll = (cards: CardData[], list: number) => moveCards(base, board.lists, cards, list)
   const toggle = (id: number) => setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]))
 
   const bulk = async (label: MessageKey, fn: (cards: CardData[]) => Promise<unknown>) => {

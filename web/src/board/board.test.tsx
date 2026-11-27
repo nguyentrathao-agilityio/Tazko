@@ -38,7 +38,15 @@ function board() {
       { id: 2, name: 'Jo Lee', email: 'jo@example.com', role: 'member', access: false },
     ],
     lists: [
-      { id: 11, title: 'To do', position: 'V', cards: [{ id: 21, title: 'Write copy', position: 'V' }] },
+      {
+        id: 11,
+        title: 'To do',
+        position: 'V',
+        cards: [
+          { id: 21, title: 'Write copy', position: 'V' },
+          { id: 22, title: 'Fix header', position: 'k', labels: [31] },
+        ],
+      },
       { id: 12, title: 'Doing', position: 'k', cards: [] },
     ],
     labels: [{ id: 31, name: 'Bug', color: 3 }],
@@ -146,6 +154,42 @@ describe('board', () => {
     fireEvent.click(within(doing).getByRole('button', { name: 'Add 3 cards' }))
     await waitFor(() => expect(calls.some((c) => c.url === '/api/v1/c/acme/boards/7/cards')).toBe(true))
     expect(calls.find((c) => c.url === '/api/v1/c/acme/boards/7/cards')?.body).toEqual({ list_id: 12, titles: ['Buy milk', 'Call Jo', 'Book room'] })
+  })
+
+  it('selects cards with shift-click or S, acts on them together and undoes it', async () => {
+    open('/c/acme/b/7')
+    const first = await screen.findByRole('button', { name: 'Write copy' })
+    fireEvent.click(first, { shiftKey: true })
+    expect(window.location.pathname).toBe('/c/acme/b/7')
+    const second = screen.getByRole('button', { name: 'Fix header' })
+    fireEvent.mouseOver(second)
+    second.focus()
+    fireEvent.keyDown(window, { key: 's' })
+    const bar = screen.getByRole('toolbar', { name: 'Selected cards' })
+    expect(within(bar).getByText('2 selected')).toBeTruthy()
+
+    fireEvent.change(within(bar).getByLabelText('Add a label to the selected cards'), { target: { value: '31' } })
+    await screen.findByText('Labelled 2 cards')
+    expect(calls.filter((c) => c.method === 'PUT').map((c) => c.url)).toEqual(['/api/v1/c/acme/boards/7/cards/21/labels/31'])
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(calls.find((c) => c.method === 'PUT' && (c.body as { on: boolean }).on === false)?.url).toBe('/api/v1/c/acme/boards/7/cards/21/labels/31'))
+
+    fireEvent.click(first, { metaKey: true })
+    fireEvent.change(within(screen.getByRole('toolbar', { name: 'Selected cards' })).getByLabelText('Move selected cards to a list'), { target: { value: '12' } })
+    await screen.findByText('Moved 1 cards')
+    expect(calls.find((c) => c.url.endsWith('/cards/21/move'))?.body).toEqual({ list_id: 12, after: null })
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(calls.filter((c) => c.url.endsWith('/cards/21/move')).at(-1)?.body).toEqual({ list_id: 11, after: null }))
+  })
+
+  it('has a select mode for touch screens and clears it with Escape', async () => {
+    open('/c/acme/b/7')
+    fireEvent.click(await screen.findByRole('button', { name: 'Select' }))
+    expect(screen.getByText('Tap cards to select them.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Fix header' }))
+    expect(within(screen.getByRole('toolbar', { name: 'Selected cards' })).getByText('1 selected')).toBeTruthy()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByRole('toolbar', { name: 'Selected cards' })).toBeNull()
   })
 
   it('renames a card from quick edit and sorts a list from its menu', async () => {

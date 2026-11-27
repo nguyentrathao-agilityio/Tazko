@@ -1,4 +1,25 @@
 @layer components {
+  .bulkbar {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+    padding: 8px 16px;
+    background: var(--accent-soft, var(--surface));
+    border-bottom: 1px solid var(--line);
+  }
+
+  .bulkbar select {
+    height: 30px;
+    font-size: 0.85rem;
+    max-width: 100%;
+  }
+
+  .cd.picked {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+
   .bd {
     height: calc(100vh / var(--zm, 1));
     display: flex;
