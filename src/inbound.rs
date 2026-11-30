@@ -514,8 +514,9 @@ async fn receive(
         .read(move |c| {
             Ok(c.query_row(
                 "SELECT h.id, h.board_id, b.project_id, h.list_id, h.mapping, coalesce(h.created_by, 0)
-                 FROM inbound_hooks h JOIN boards b ON b.id = h.board_id
-                 WHERE h.token_hash = ?1 AND h.revoked_at IS NULL",
+                 FROM inbound_hooks h JOIN boards b ON b.id = h.board_id JOIN projects p ON p.id = b.project_id
+                 WHERE h.token_hash = ?1 AND h.revoked_at IS NULL AND p.deleted_at IS NULL AND p.archived_at IS NULL
+                   AND EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.user_id = h.created_by AND m.role = 'owner')",
                 [hash],
                 |r| {
                     Ok(Hook {
@@ -655,7 +656,8 @@ fn apply(tx: &Connection, hook: &Hook, incoming: &Incoming) -> rusqlite::Result<
         Some(e) => tx
             .query_row(
                 "SELECT i.card_id FROM inbound_cards i JOIN cards k ON k.id = i.card_id
-                 WHERE i.hook_id = ?1 AND i.external_id = ?2 AND k.board_id = ?3",
+                 WHERE i.hook_id = ?1 AND i.external_id = ?2 AND k.board_id = ?3
+                   AND k.archived_at IS NULL AND k.is_template = 0",
                 params![hook.id, e, hook.board],
                 |r| r.get(0),
             )

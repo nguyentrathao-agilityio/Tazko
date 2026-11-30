@@ -1,0 +1,27 @@
+# Incoming webhooks
+
+A project owner can give a board one or more secret addresses (Board menu → Incoming webhooks). Another tool sends JSON to the address and Tazko creates or updates a card.
+
+## Sending
+
+```
+POST https://<tazko>/api/v1/in/<company>/<secret>
+Content-Type: application/json
+
+{ "id": "E-17", "title": "Checkout fails", "description": "**Steps**: open the cart", "labels": ["Bug"], "due": "2030-01-02" }
+```
+
+- Answer `201` with `{ "card": 142, "created": true }` for a new card, `200` when a card with the same `id` from this webhook already exists and was updated.
+- `400` the body is not JSON, `413` larger than 64 KB, `422` no title at the mapped place, `409` the board is closed, `429` more than 60 requests a minute (with `Retry-After`), `404` unknown, replaced or turned-off address.
+- No cookie or CSRF token is used: the secret in the address is the only credential. Treat the address like a password.
+
+## Field mapping
+
+Each field is a JSON pointer into the body. Defaults: title `/title`, description `/description` (Markdown, sanitised), labels `/labels` (an array of names or a comma-separated string; names not on the board are noted in the delivery log), due `/due` (unix seconds or `YYYY-MM-DD`, noon UTC), id `/id`. An empty pointer ignores that field. Presets for common senders can fill this mapping later.
+
+## Safety
+
+- Only the hash of the secret is stored; the address is shown once when created or replaced.
+- A webhook works only while the project owner who added it is still an owner of the project, and while the project is neither archived nor deleted.
+- Cards are changed in the name of that owner: the activity log shows their name.
+- Every request is logged (status, card, id, note); the last 200 per webhook are kept and shown under Deliveries. Adding, replacing and turning off a webhook is written to the company audit log.

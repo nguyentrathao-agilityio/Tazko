@@ -5,6 +5,7 @@ import { Icon, type IconName } from '@/ui/Icon'
 import { useLoad } from '@/ui/useLoad'
 import { background, backgroundNames } from '@/projects/look'
 import { Access } from '@/board/Access'
+import { Inbound } from '@/board/Inbound'
 import { describeBoard, type BoardEntry } from '@/card/activity'
 import { ago } from '@/card/look'
 import { displayName } from '@/ui/names'
@@ -13,7 +14,7 @@ import { FieldsPage } from '@/card/Fields'
 import type { BoardData } from '@/board/types'
 import { ESCAPE } from '@/keys/keyNames'
 
-type Page = 'main' | 'about' | 'bg' | 'tpl' | 'fields' | 'arch' | 'access' | 'export' | 'copy' | 'activity'
+type Page = 'main' | 'about' | 'bg' | 'tpl' | 'fields' | 'arch' | 'access' | 'export' | 'copy' | 'activity' | 'inbound'
 
 export function BoardMenu({
   board,
@@ -52,6 +53,7 @@ export function BoardMenu({
     activity: t('boardMenu.activity'),
     fields: t('fields.title'),
     tpl: t('tpl.save'),
+    inbound: t('inbound.title'),
   }
   const item = (to: Page, icon: IconName, label: string) => (
     <button type="button" className="mi" onClick={() => setPage(to)}>
@@ -93,6 +95,7 @@ export function BoardMenu({
               {board.watching ? t('board.unwatch') : t('board.watch')}
             </button>
             {board.can.manage && item('access', 'lock', t('boardMenu.access'))}
+            {board.can.manage && item('inbound', 'bolt', t('inbound.title'))}
             {item('export', 'upload', t('boardMenu.export'))}
             {board.can.create_board && (
               <>
@@ -123,6 +126,7 @@ export function BoardMenu({
         {page === 'tpl' && <SaveTemplate board={board} base={base} onDone={() => setPage('main')} />}
         {page === 'arch' && <Archived board={board} base={base} run={run} />}
         {page === 'access' && <Access board={board} base={base} run={run} />}
+        {page === 'inbound' && <Inbound board={board} base={base} run={run} />}
         {page === 'activity' && <Activity board={board} base={base} />}
         {page === 'export' && (
           <>
