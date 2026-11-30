@@ -12,7 +12,7 @@ Content-Type: application/json
 ```
 
 - Answer `201` with `{ "card": 142, "created": true }` for a new card, `200` when a card with the same `id` from this webhook already exists and was updated.
-- `400` the body is not JSON, `413` larger than 64 KB (refused before it is read, so it is not in the delivery log; neither are requests refused with `429`, so a flood cannot push real deliveries out of the log), `422` no title at the mapped place, `409` the board is closed, `429` more than 60 requests a minute to one webhook, or 600 a minute from one client address to the webhooks of one company (with `Retry-After`), `404` unknown, replaced or turned-off address.
+- `400` the body is not JSON, `202` the preset ignored this kind of message (for example a resolved issue; noted in the delivery log), `413` larger than 1 MB (refused before it is read, so it is not in the delivery log; neither are requests refused with `429`, so a flood cannot push real deliveries out of the log), `422` no title at the mapped place, `409` the board is closed, `429` more than 60 requests a minute to one webhook, or 600 a minute from one client address to the webhooks of one company (with `Retry-After`), `404` unknown, replaced or turned-off address.
 - No cookie or CSRF token is used: the secret in the address is the only credential. Treat the address like a password.
 
 ## Field mapping
@@ -30,7 +30,7 @@ Instead of a mapping, a webhook can read a tool's own payload. Choose it under *
 
 - **Read AI:** in Read AI, add a webhook (Integrations → Webhooks) with the Tazko address. Each finished meeting report creates a card; sending the same report again updates it.
 - **Sentry:** create an internal integration with the Tazko address as its webhook URL and the issue or alert resources ticked, then add "Send a notification via" that integration to an alert rule. Repeated alerts for one issue update the same card.
-- Only `http` and `https` links are kept. A payload that is not the tool's shape is refused with `422` and shown under Deliveries.
+- Only `http` and `https` links are kept, and text from the tool is escaped so it cannot add its own links or formatting. A payload that is not the tool's shape is refused with `422` and shown under Deliveries. For Sentry, only new issues (`created`) and fired alerts (`triggered`) make cards; other actions (resolved, assigned and so on) answer `202` and are noted. The link points at the issue, not the single event, so repeated alerts do not rewrite the description. Titles longer than 500 characters are shortened.
 - The tools' own request signatures are not checked yet; as for any incoming webhook, the secret address is the credential.
 
 ## Safety

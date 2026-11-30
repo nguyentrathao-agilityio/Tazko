@@ -24,7 +24,7 @@ use crate::session::{hash_token, now, random_token};
 use crate::state::AppState;
 use crate::undo;
 
-pub const MAX_BODY: usize = 64 * 1024;
+pub const MAX_BODY: usize = 1024 * 1024;
 pub const PER_MINUTE: u32 = 60;
 pub const ADDRESS_PER_MINUTE: u32 = 600;
 const KEEP_DELIVERIES: i64 = 200;
@@ -82,13 +82,15 @@ impl Mapping {
         }
     }
 
-    pub fn incoming(&self, body: Value) -> Result<Incoming, String> {
-        let body = if self.preset.is_empty() {
-            body
-        } else {
-            presets::apply(&self.preset, &body)?
-        };
-        read(&body, self)
+    pub fn incoming(&self, body: Value) -> Result<Result<Incoming, String>, String> {
+        if self.preset.is_empty() {
+            return read(&body, self).map(Ok);
+        }
+
+        match presets::apply(&self.preset, &body)? {
+            presets::Outcome::Card(card) => read(&card, self).map(Ok),
+            presets::Outcome::Skip(note) => Ok(Err(note)),
+        }
     }
 }
 
@@ -168,7 +170,7 @@ async fn list(board: Board) -> Result<Json<Value>, ApiError> {
         })
         .await?;
     Ok(Json(
-        json!({ "hooks": hooks, "defaults": Mapping::default(), "presets": presets::PRESETS.iter().map(|(id, name)| json!({ "id": id, "name": name })).collect::<Vec<_>>() }),
+        json!({ "hooks": hooks, "defaults": Mapping::default(), "presets": presets::listed() }),
     ))
 }
 
@@ -192,14 +194,12 @@ async fn create(
         return Err(bad("give the webhook a name of up to 80 characters"));
     }
 
-    let mapping = body.mapping.unwrap_or_default();
+    let mapping = body.mapping.unwrap_or_default().for_preset();
     if !mapping.valid() {
         return Err(bad(
             "each field must be a JSON pointer such as /title, the title is required, and the preset must be one of the listed ones",
         ));
     }
-
-    let mapping = mapping.for_preset();
 
     let token = random_token();
     let hash = hash_token(&token);
@@ -381,7 +381,7 @@ fn at<'a>(v: &'a Value, pointer: &str) -> Option<&'a Value> {
     (!pointer.is_empty()).then(|| v.pointer(pointer)).flatten()
 }
 
-fn text_at(v: &Value, pointer: &str) -> Option<String> {
+pub(crate) fn text_at(v: &Value, pointer: &str) -> Option<String> {
     match at(v, pointer)? {
         Value::String(s) => Some(s.clone()),
         Value::Number(n) => Some(n.to_string()),
@@ -625,9 +625,18 @@ async fn receive(
     let result = db
         .write(move |c| {
             let tx = c.transaction()?;
-            let external = parsed.as_ref().ok().and_then(|i| i.external_id.clone());
+            let external = parsed
+                .as_ref()
+                .ok()
+                .and_then(|i| i.as_ref().ok())
+                .and_then(|i| i.external_id.clone());
             let outcome = match &parsed {
-                Ok(incoming) => apply(&tx, &hook, incoming)?,
+                Ok(Ok(incoming)) => apply(&tx, &hook, incoming)?,
+                Ok(Err(note)) => Ok(Done {
+                    card: None,
+                    status: StatusCode::ACCEPTED,
+                    note: note.clone(),
+                }),
                 Err(e) => Err(e.clone()),
             };
             match &outcome {
@@ -635,7 +644,7 @@ async fn receive(
                     &tx,
                     hook.id,
                     done.status,
-                    Some(done.card),
+                    done.card,
                     external.as_deref(),
                     &done.note,
                 )?,
@@ -656,7 +665,7 @@ async fn receive(
 }
 
 struct Done {
-    card: i64,
+    card: Option<i64>,
     status: StatusCode,
     note: String,
 }
@@ -800,5 +809,9 @@ fn apply(
     } else {
         format!("labels not on the board: {}", unknown.join(", "))
     };
-    Ok(Ok(Done { card, status, note }))
+    Ok(Ok(Done {
+        card: Some(card),
+        status,
+        note,
+    }))
 }

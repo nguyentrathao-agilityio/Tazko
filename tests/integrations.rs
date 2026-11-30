@@ -1,125 +1,8 @@
 mod common;
 
-use axum::body::Body;
-use axum::http::{Method, Request, StatusCode, header};
-use common::{TestApp, Who, body_text, call, person};
+use axum::http::{Method, StatusCode};
+use common::hooks::{C, post_raw, req, world};
 use serde_json::{Value, json};
-
-const C: &str = "/api/v1/c/company-a";
-
-async fn req(
-    app: &TestApp,
-    who: &Who,
-    method: Method,
-    path: &str,
-    body: Option<Value>,
-) -> (StatusCode, Value) {
-    let res = call(app, who, method, path, body).await;
-    let status = res.status();
-    (
-        status,
-        serde_json::from_str(&body_text(res).await).unwrap_or(Value::Null),
-    )
-}
-
-struct World {
-    app: TestApp,
-    owner: Who,
-    member: Who,
-    board: i64,
-    list: i64,
-}
-
-async fn world() -> World {
-    let app = TestApp::new();
-    let org = app.company("company-a", "active").await;
-    let boss = person(&app, "boss@a.example").await;
-    let owner = person(&app, "lead@a.example").await;
-    let member = person(&app, "dev@a.example").await;
-    app.member(org, boss.id, "owner").await;
-    app.member(org, owner.id, "member").await;
-    app.member(org, member.id, "member").await;
-    let (_, p) = req(
-        &app,
-        &boss,
-        Method::POST,
-        &format!("{C}/projects"),
-        Some(json!({ "name": "P", "owner_id": owner.id })),
-    )
-    .await;
-    let project = p["id"].as_i64().unwrap();
-    req(
-        &app,
-        &owner,
-        Method::POST,
-        &format!("{C}/projects/{project}/invites"),
-        Some(json!({ "email": "dev@a.example", "role": "member" })),
-    )
-    .await;
-    req(
-        &app,
-        &member,
-        Method::GET,
-        &format!("{C}/projects/{project}"),
-        None,
-    )
-    .await;
-    let (_, b) = req(
-        &app,
-        &owner,
-        Method::POST,
-        &format!("{C}/projects/{project}/boards"),
-        Some(json!({ "name": "B" })),
-    )
-    .await;
-    let board = b["id"].as_i64().unwrap();
-    let (_, v) = req(
-        &app,
-        &owner,
-        Method::GET,
-        &format!("{C}/boards/{board}"),
-        None,
-    )
-    .await;
-    let list = v["lists"][0]["id"].as_i64().unwrap();
-    req(
-        &app,
-        &owner,
-        Method::POST,
-        &format!("{C}/boards/{board}/labels"),
-        Some(json!({ "name": "Bug", "color": 1 })),
-    )
-    .await;
-    World {
-        app,
-        owner,
-        member,
-        board,
-        list,
-    }
-}
-
-async fn post_raw(app: &TestApp, url: &str, body: impl Into<Body>) -> (StatusCode, Value) {
-    let path = url
-        .split_once("/api/")
-        .map(|(_, rest)| format!("/api/{rest}"))
-        .unwrap();
-    let res = app
-        .send(
-            Request::builder()
-                .method(Method::POST)
-                .uri(path)
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(body.into())
-                .unwrap(),
-        )
-        .await;
-    let status = res.status();
-    (
-        status,
-        serde_json::from_str(&body_text(res).await).unwrap_or(Value::Null),
-    )
-}
 
 #[tokio::test]
 async fn preset_webhooks_turn_tool_payloads_into_cards() {
@@ -176,6 +59,15 @@ async fn preset_webhooks_turn_tool_payloads_into_cards() {
             .unwrap()
             .contains("https://acme.sentry.io/issues/77/")
     );
+    let (s, skipped) = post_raw(
+        &w.app,
+        &url,
+        json!({ "action": "resolved", "data": { "issue": { "id": "77", "title": "TypeError" } } })
+            .to_string(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{skipped}");
+    assert_eq!(skipped["card"], Value::Null);
     let (s, _) = post_raw(&w.app, &url, json!({ "title": "plain" }).to_string()).await;
     assert_eq!(
         s,
