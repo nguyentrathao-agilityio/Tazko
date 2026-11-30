@@ -8,6 +8,7 @@ import { ErrorNote } from '@/ui/ErrorNote'
 import { Modal } from '@/ui/Modal'
 import { Switch } from '@/ui/SwitchRow'
 import { useToast } from '@/ui/toast'
+import { localHourInUtc } from '@/ui/hours'
 
 type Save = (change: Partial<Settings>) => Promise<void>
 type Kind = 'mention' | 'assigned' | 'card_added' | 'due'
@@ -17,11 +18,7 @@ const KINDS: Kind[] = ['mention', 'assigned', 'card_added', 'due']
 const FREQUENCIES: Settings['email_frequency'][] = ['instant', 'hourly', 'daily', 'never']
 const REMINDERS: Settings['due_reminder'][] = ['at', '1h', '1d', '2d']
 
-const eightLocalInUtc = () => {
-  const d = new Date()
-  d.setHours(8, 0, 0, 0)
-  return d.getUTCHours()
-}
+const eightLocalInUtc = () => localHourInUtc(8)
 
 export function Notifications({ emailOn, save }: { emailOn: boolean; save: Save }) {
   const s = useSettings()

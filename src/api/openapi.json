@@ -368,9 +368,16 @@
         "card.archived",
         "comment.created",
         "member.added",
-        "board.created"
+        "board.created",
+        "board.digest"
        ]
       }
+     },
+     "digest_hour": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 23,
+      "description": "UTC hour for the daily board.digest (default 1)"
      },
      "projects": {
       "type": "array",

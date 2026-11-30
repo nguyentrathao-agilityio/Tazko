@@ -11,6 +11,16 @@
     flex-wrap: nowrap;
   }
 
+  @media (max-width: 600px) {
+    .hookr {
+      flex-wrap: wrap;
+    }
+
+    .hookr .hooku {
+      flex-basis: calc(100% - 90px);
+    }
+  }
+
   .hooku {
     min-width: 0;
   }

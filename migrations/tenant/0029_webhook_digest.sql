@@ -1,0 +1,2 @@
+ALTER TABLE webhooks ADD COLUMN digest_hour INTEGER NOT NULL DEFAULT 1 CHECK (digest_hour BETWEEN 0 AND 23);
+ALTER TABLE webhooks ADD COLUMN digest_sent_at INTEGER;
