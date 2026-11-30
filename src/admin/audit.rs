@@ -1,6 +1,27 @@
 use rusqlite::{Connection, params};
 use serde_json::Value;
 
+pub async fn record_later(
+    state: &crate::state::AppState,
+    by: i64,
+    org: i64,
+    action: &'static str,
+    name: String,
+    details: serde_json::Value,
+) {
+    let wrote = state
+        .dbs
+        .control()
+        .write(move |c| {
+            record(c, Some(by), action, Some(org), &name, details)?;
+            Ok(())
+        })
+        .await;
+    if let Err(e) = wrote {
+        eprintln!("tazko: cannot write the audit entry {action}: {e}");
+    }
+}
+
 pub fn record(
     c: &Connection,
     actor: Option<i64>,

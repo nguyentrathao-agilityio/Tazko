@@ -142,7 +142,7 @@ async fn start(
     })))
 }
 
-fn session_only(user: &CurrentUser) -> Result<(), ApiError> {
+pub(crate) fn session_only(user: &CurrentUser) -> Result<(), ApiError> {
     if user.0.token.is_some() {
         Err(ApiError::Forbidden)
     } else {

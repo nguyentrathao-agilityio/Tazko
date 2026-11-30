@@ -2,13 +2,13 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 use axum::Router;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Json;
 use axum::routing::{delete, get};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use chacha20poly1305::aead::{Aead, KeyInit};
+use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, Nonce};
 use hmac::{Hmac, Mac};
 use rusqlite::{OptionalExtension, params};
@@ -17,17 +17,21 @@ use serde_json::{Value, json};
 use sha2::Sha256;
 
 use crate::api::COMPANY_PREFIX;
+use crate::boards::Board;
 use crate::company::CompanyOwner;
 use crate::error::{ApiError, bad};
 use crate::projects::path_id;
 use crate::session::now;
 use crate::state::AppState;
-use crate::tenant::Company;
 
 const PREVIEW_PER_MINUTE: u32 = 60;
 const CACHE_SECONDS: i64 = 300;
 const CACHE_SIZE: usize = 1000;
 const MAX_CONNECTIONS: i64 = 10;
+const ERROR_SECONDS: i64 = 60;
+const MAX_LINKS: usize = 5;
+const ALREADY: &str = "that server is already connected; disconnect it first to change the token";
+const TOO_MANY: &str = "a company can connect up to 10 servers";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Provider {
@@ -40,14 +44,6 @@ impl Provider {
         match self {
             Provider::GitHub => "github",
             Provider::GitLab => "gitlab",
-        }
-    }
-
-    fn parse(s: &str) -> Option<Self> {
-        match s {
-            "github" => Some(Provider::GitHub),
-            "gitlab" => Some(Provider::GitLab),
-            _ => None,
         }
     }
 }
@@ -65,7 +61,10 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route(&p(""), get(list).post(create))
         .route(&p("/{connection}"), delete(remove))
-        .route(&p("/preview"), get(preview))
+        .route(
+            &format!("{COMPANY_PREFIX}/boards/{{board}}/cards/{{card}}/changes"),
+            get(changes),
+        )
 }
 
 pub fn allowed_hosts(extra: &[String]) -> Vec<(Provider, String)> {
@@ -73,7 +72,11 @@ pub fn allowed_hosts(extra: &[String]) -> Vec<(Provider, String)> {
         (Provider::GitHub, "github.com".to_string()),
         (Provider::GitLab, "gitlab.com".to_string()),
     ];
-    hosts.extend(extra.iter().map(|h| (Provider::GitLab, h.clone())));
+    for h in extra {
+        if !hosts.iter().any(|(_, known)| known == h) {
+            hosts.push((Provider::GitLab, h.clone()));
+        }
+    }
     hosts
 }
 
@@ -97,7 +100,7 @@ pub fn parse_link(url: &str, extra: &[String]) -> Option<Link> {
         Provider::GitHub => {
             let parts: Vec<&str> = path.split('/').collect();
             match parts.as_slice() {
-                [owner, name, "pull", n] if segment_ok(owner) && segment_ok(name) => {
+                [owner, name, "pull", n, ..] if segment_ok(owner) && segment_ok(name) => {
                     (format!("{owner}/{name}"), n.parse().ok()?)
                 }
                 _ => return None,
@@ -119,6 +122,10 @@ pub fn parse_link(url: &str, extra: &[String]) -> Option<Link> {
     })
 }
 
+fn bound(org: i64, host: &str) -> String {
+    format!("{org}|{host}")
+}
+
 fn cipher(secret: &str) -> ChaCha20Poly1305 {
     let mut mac = <Hmac<Sha256> as hmac::digest::KeyInit>::new_from_slice(secret.as_bytes())
         .expect("any key length");
@@ -126,16 +133,22 @@ fn cipher(secret: &str) -> ChaCha20Poly1305 {
     ChaCha20Poly1305::new_from_slice(&mac.finalize().into_bytes()).expect("a 32-byte key")
 }
 
-pub fn seal(secret: &str, plain: &str) -> String {
+pub fn seal(secret: &str, org: i64, host: &str, plain: &str) -> String {
     let mut nonce = [0u8; 12];
     getrandom::fill(&mut nonce).expect("system random source");
     let sealed = cipher(secret)
-        .encrypt(&Nonce::from(nonce), plain.as_bytes())
+        .encrypt(
+            &Nonce::from(nonce),
+            Payload {
+                msg: plain.as_bytes(),
+                aad: bound(org, host).as_bytes(),
+            },
+        )
         .expect("encryption does not fail");
     STANDARD.encode([nonce.as_slice(), &sealed].concat())
 }
 
-pub fn open(secret: &str, stored: &str) -> Option<String> {
+pub fn open(secret: &str, org: i64, host: &str, stored: &str) -> Option<String> {
     let bytes = STANDARD.decode(stored).ok()?;
     if bytes.len() < 12 {
         return None;
@@ -143,7 +156,15 @@ pub fn open(secret: &str, stored: &str) -> Option<String> {
 
     let (nonce, sealed) = bytes.split_at(12);
     let nonce: [u8; 12] = nonce.try_into().ok()?;
-    let plain = cipher(secret).decrypt(&Nonce::from(nonce), sealed).ok()?;
+    let plain = cipher(secret)
+        .decrypt(
+            &Nonce::from(nonce),
+            Payload {
+                msg: sealed,
+                aad: bound(org, host).as_bytes(),
+            },
+        )
+        .ok()?;
     String::from_utf8(plain).ok()
 }
 
@@ -171,8 +192,8 @@ fn call(
         Provider::GitLab => request.header("PRIVATE-TOKEN", token),
     };
     let mut res = request.call().map_err(|e| match e {
-        ureq::Error::HostNotFound => "the server could not be reached".to_string(),
-        e => e.to_string().chars().take(200).collect(),
+        ureq::Error::Timeout(_) => "the server did not answer in time".to_string(),
+        _ => "the server could not be reached".to_string(),
     })?;
     match res.status().as_u16() {
         200 => res
@@ -182,6 +203,7 @@ fn call(
             .read_json()
             .map_err(|_| "the server sent an answer that is not JSON".to_string()),
         401 | 403 => Err("the token was refused".into()),
+        429 => Err("the server asked to slow down; try again later".into()),
         404 => Err("not found, or the token cannot see it".into()),
         code => Err(format!("the server answered {code}")),
     }
@@ -195,8 +217,18 @@ fn account(provider: Provider, me: &Value) -> Option<String> {
     me[field].as_str().map(str::to_string)
 }
 
+fn web_url(link: &Link) -> String {
+    match link.provider {
+        Provider::GitHub => format!("https://github.com/{}/pull/{}", link.repo, link.number),
+        Provider::GitLab => format!(
+            "https://{}/{}/-/merge_requests/{}",
+            link.host, link.repo, link.number
+        ),
+    }
+}
+
 fn change(link: &Link, v: &Value) -> Value {
-    let (state, author, url) = match link.provider {
+    let (state, author) = match link.provider {
         Provider::GitHub => {
             let merged = v["merged"].as_bool().unwrap_or(false) || v["merged_at"].is_string();
             let state = if merged {
@@ -204,51 +236,35 @@ fn change(link: &Link, v: &Value) -> Value {
             } else {
                 v["state"].as_str().unwrap_or("open")
             };
-            (
-                state.to_string(),
-                v["user"]["login"].clone(),
-                v["html_url"].clone(),
-            )
+            (state, v["user"]["login"].as_str())
         }
         Provider::GitLab => {
             let state = match v["state"].as_str().unwrap_or("") {
-                "opened" => "open",
                 "merged" => "merged",
-                "locked" | "closed" => "closed",
-                other => other,
+                "closed" => "closed",
+                _ => "open",
             };
-            (
-                state.to_string(),
-                v["author"]["username"].clone(),
-                v["web_url"].clone(),
-            )
+            (state, v["author"]["username"].as_str())
         }
     };
     json!({
+        "connected": true,
         "provider": link.provider.name(),
         "repo": link.repo,
         "number": link.number,
         "title": v["title"].as_str().unwrap_or("").chars().take(300).collect::<String>(),
-        "state": state,
+        "state": if state == "closed" || state == "merged" { state } else { "open" },
         "draft": v["draft"].as_bool().unwrap_or(false),
-        "author": author,
-        "url": url,
+        "author": author.map(|a| a.chars().take(100).collect::<String>()),
+        "url": web_url(link),
     })
-}
-
-fn no_tokens(co: &Company) -> Result<(), ApiError> {
-    if co.user.0.token.is_some() {
-        Err(ApiError::Forbidden)
-    } else {
-        Ok(())
-    }
 }
 
 async fn list(
     State(state): State<AppState>,
     CompanyOwner(co): CompanyOwner,
 ) -> Result<Json<Value>, ApiError> {
-    no_tokens(&co)?;
+    crate::device::session_only(&co.user)?;
     let rows = co
         .db
         .read(|c| {
@@ -292,7 +308,7 @@ async fn create(
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let by = owner.writing(&headers)?;
     let co = owner.0;
-    no_tokens(&co)?;
+    crate::device::session_only(&co.user)?;
     let host = body.host.trim().to_ascii_lowercase();
     let Some((provider, host)) = allowed_hosts(&state.settings.git_hosts)
         .into_iter()
@@ -310,6 +326,32 @@ async fn create(
         return Err(bad("paste an access token"));
     }
 
+    let probe = host.clone();
+    let blocked = co
+        .db
+        .read(move |c| {
+            let (count, taken): (i64, bool) = c.query_row(
+                "SELECT count(*), coalesce(sum(host = ?1), 0) > 0 FROM git_connections",
+                [probe],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            Ok(if taken {
+                Some(ALREADY)
+            } else if count >= MAX_CONNECTIONS {
+                Some(TOO_MANY)
+            } else {
+                None
+            })
+        })
+        .await?;
+    if let Some(message) = blocked {
+        return Err(bad(message));
+    }
+
+    state
+        .rate
+        .hit_up_to(&format!("git-connect:{}", co.org_id), now(), 10)
+        .map_err(ApiError::TooMany)?;
     let allow_local = state.settings.webhooks_allow_local;
     let (check_host, check_token) = (host.clone(), token.clone());
     let me = tokio::task::spawn_blocking(move || {
@@ -320,7 +362,7 @@ async fn create(
     .map_err(|e| bad(&format!("the token could not be checked: {e}")))?;
     let account =
         account(provider, &me).ok_or_else(|| bad("the server did not say whose token this is"))?;
-    let sealed = seal(state.secret.expose(), &token);
+    let sealed = seal(state.secret.expose(), co.org_id, &host, &token);
     let (name, email) = (co.user.0.name.clone(), co.user.0.email.clone());
     let stored_host = host.clone();
     let stored_account = account.clone();
@@ -329,31 +371,27 @@ async fn create(
         .write(move |c| {
             let tx = c.transaction()?;
             let count: i64 = tx.query_row("SELECT count(*) FROM git_connections", [], |r| r.get(0))?;
-            let taken: bool = tx.query_row(
-                "SELECT EXISTS (SELECT 1 FROM git_connections WHERE host = ?1)",
-                [&stored_host],
-                |r| r.get(0),
-            )?;
-            if taken {
-                return Ok(Err(bad("that server is already connected; remove it first to change the token")));
-            }
-
             if count >= MAX_CONNECTIONS {
-                return Ok(Err(bad("a company can connect up to 10 servers")));
+                return Ok(Err(bad(TOO_MANY)));
             }
 
             crate::projects::upsert_person(&tx, by, &name, &email)?;
-            tx.execute(
-                "INSERT INTO git_connections (provider, host, account, token, created_by) VALUES (?1, ?2, ?3, ?4, ?5)",
+            let added = tx.execute(
+                "INSERT INTO git_connections (provider, host, account, token, created_by) VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT (host) DO NOTHING",
                 params![provider.name(), stored_host, stored_account, sealed, by],
             )?;
+            if added == 0 {
+                return Ok(Err(bad(ALREADY)));
+            }
+
             let id = tx.last_insert_rowid();
             tx.commit()?;
             Ok(Ok(id))
         })
         .await??;
     audit(&state, by, co.org_id, "git_connection_added", &host).await;
-    forget(&co.slug);
+    forget(co.org_id);
     Ok((
         StatusCode::CREATED,
         Json(json!({ "id": id, "provider": provider.name(), "host": host, "account": account })),
@@ -368,7 +406,7 @@ async fn remove(
 ) -> Result<StatusCode, ApiError> {
     let by = owner.writing(&headers)?;
     let co = owner.0;
-    no_tokens(&co)?;
+    crate::device::session_only(&co.user)?;
     let id = path_id(&params, "connection")?;
     let host = co
         .db
@@ -383,129 +421,214 @@ async fn remove(
         .await?
         .ok_or(ApiError::NotFound)?;
     audit(&state, by, co.org_id, "git_connection_removed", &host).await;
-    forget(&co.slug);
+    forget(co.org_id);
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn audit(state: &AppState, by: i64, org: i64, action: &'static str, host: &str) {
-    let host = host.to_string();
-    let wrote = state
-        .dbs
-        .control()
-        .write(move |c| {
-            crate::admin::audit::record(
-                c,
-                Some(by),
-                action,
-                Some(org),
-                &host,
-                json!({ "host": host }),
-            )?;
-            Ok(())
-        })
-        .await;
-    if let Err(e) = wrote {
-        eprintln!("tazko: cannot write the audit entry {action}: {e}");
+    crate::admin::audit::record_later(
+        state,
+        by,
+        org,
+        action,
+        host.to_string(),
+        json!({ "host": host }),
+    )
+    .await;
+}
+
+#[derive(Default)]
+struct Cache {
+    entries: HashMap<(i64, String), (i64, Value)>,
+    generation: HashMap<i64, u64>,
+}
+
+fn cache() -> &'static Mutex<Cache> {
+    static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
+    CACHE.get_or_init(Mutex::default)
+}
+
+fn forget(org: i64) {
+    let mut cache = cache().lock().unwrap();
+    cache.entries.retain(|(o, _), _| *o != org);
+    *cache.generation.entry(org).or_default() += 1;
+}
+
+fn remember(org: i64, generation: u64, key: String, value: &Value, at: i64) {
+    let mut cache = cache().lock().unwrap();
+    if cache.generation.get(&org).copied().unwrap_or_default() != generation {
+        return;
     }
-}
 
-type Cache = Mutex<HashMap<String, (i64, Value)>>;
+    if cache.entries.len() >= CACHE_SIZE {
+        cache.entries.retain(|_, (until, _)| *until > at);
+    }
 
-fn cache() -> &'static Cache {
-    static CACHE: OnceLock<Cache> = OnceLock::new();
-    CACHE.get_or_init(Cache::default)
-}
+    if cache.entries.len() >= CACHE_SIZE {
+        cache.entries.retain(|(o, _), _| *o != org);
+    }
 
-fn forget(slug: &str) {
-    let prefix = format!("{slug} ");
-    cache()
-        .lock()
-        .unwrap()
-        .retain(|k, _| !k.starts_with(&prefix));
-}
-
-#[derive(Deserialize)]
-struct PreviewQuery {
-    url: String,
-}
-
-async fn preview(
-    State(state): State<AppState>,
-    co: Company,
-    Query(q): Query<PreviewQuery>,
-) -> Result<Json<Value>, ApiError> {
-    let Some(link) = parse_link(q.url.trim(), &state.settings.git_hosts) else {
-        return Err(bad("that is not a merge request or pull request address"));
+    let ttl = if value.get("error").is_some() {
+        ERROR_SECONDS
+    } else {
+        CACHE_SECONDS
     };
-    let key = format!("{} {}/{}/{}", co.slug, link.host, link.repo, link.number);
-    if let Some((at, v)) = cache().lock().unwrap().get(&key)
-        && now() - at < CACHE_SECONDS
-    {
-        return Ok(Json(v.clone()));
-    }
+    cache.entries.insert((org, key), (at + ttl, value.clone()));
+}
 
-    state
-        .rate
-        .hit_up_to(
-            &format!("git-preview:{}:{}", co.slug, co.user.0.user_id),
-            now(),
-            PREVIEW_PER_MINUTE,
-        )
-        .map_err(ApiError::TooMany)?;
-    let host = link.host.clone();
-    let stored = co
-        .db
-        .read(move |c| {
-            Ok(c.query_row(
-                "SELECT provider, token FROM git_connections WHERE host = ?1",
-                [host],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
-            )
-            .optional()?)
-        })
-        .await?;
-    let Some((provider, sealed)) = stored else {
-        return Ok(Json(
-            json!({ "connected": false, "provider": link.provider.name(), "repo": link.repo, "number": link.number }),
-        ));
-    };
-    let token = open(state.secret.expose(), &sealed)
-        .ok_or_else(|| ApiError::Internal("a stored token cannot be read".into()))?;
-    if Provider::parse(&provider) != Some(link.provider) {
-        return Err(ApiError::NotFound);
+pub fn links_in(html: &str, extra: &[String]) -> Vec<Link> {
+    let mut found: Vec<Link> = vec![];
+    for (at, _) in html.match_indices("https://") {
+        let raw: String = html[at..]
+            .chars()
+            .take_while(|c| !c.is_whitespace() && !"\"'<>".contains(*c))
+            .collect();
+        if let Some(link) = parse_link(&raw, extra)
+            && !found.contains(&link)
+        {
+            found.push(link);
+            if found.len() == MAX_LINKS {
+                break;
+            }
+        }
     }
+    found
+}
 
-    let path = match link.provider {
+fn gate() -> &'static tokio::sync::Semaphore {
+    static GATE: OnceLock<tokio::sync::Semaphore> = OnceLock::new();
+    GATE.get_or_init(|| tokio::sync::Semaphore::new(8))
+}
+
+fn api_path(link: &Link) -> String {
+    match link.provider {
         Provider::GitHub => format!("/repos/{}/pulls/{}", link.repo, link.number),
         Provider::GitLab => format!(
             "/projects/{}/merge_requests/{}",
             link.repo.replace('/', "%2F"),
             link.number
         ),
-    };
-    let allow_local = state.settings.webhooks_allow_local;
-    let host = link.host.clone();
-    let answer = tokio::task::spawn_blocking(move || {
-        call(link.provider, &host, &token, &path, allow_local).map(|v| change(&link, &v))
-    })
-    .await
-    .map_err(|_| ApiError::Internal("the preview could not be fetched".into()))?;
-    let mut value = match answer {
-        Ok(v) => v,
-        Err(e) => return Ok(Json(json!({ "connected": true, "error": e }))),
-    };
-    value["connected"] = json!(true);
-    let mut cache = cache().lock().unwrap();
-    if cache.len() >= CACHE_SIZE {
-        cache.clear();
     }
-    cache.insert(key, (now(), value.clone()));
-    Ok(Json(value))
+}
+
+fn failed(link: &Link, error: &str) -> Value {
+    json!({ "connected": true, "provider": link.provider.name(), "repo": link.repo, "number": link.number, "url": web_url(link), "error": error })
+}
+
+async fn changes(
+    State(state): State<AppState>,
+    board: Board,
+    Path(params): Path<HashMap<String, String>>,
+) -> Result<Json<Value>, ApiError> {
+    let card = path_id(&params, "card")?;
+    let id = board.id;
+    let co = &board.project.company;
+    let (description, connections) = co
+        .db
+        .read(move |c| {
+            let description: Option<String> = c
+                .query_row(
+                    "SELECT description FROM cards WHERE id = ?1 AND board_id = ?2",
+                    params![card, id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let mut stmt = c.prepare("SELECT host, token FROM git_connections")?;
+            let connections = stmt
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+                .collect::<Result<HashMap<_, _>, _>>()?;
+            Ok((description, connections))
+        })
+        .await?;
+    let description = description.ok_or(ApiError::NotFound)?;
+    let org = co.org_id;
+    let mut out = vec![];
+    let mut fetch = vec![];
+    for link in links_in(&description, &state.settings.git_hosts) {
+        let key = format!("{}/{}/{}", link.host, link.repo, link.number);
+        let hit = cache()
+            .lock()
+            .unwrap()
+            .entries
+            .get(&(org, key.clone()))
+            .filter(|(until, _)| *until > now())
+            .map(|(_, v)| v.clone());
+        match (hit, connections.get(&link.host)) {
+            (Some(v), _) => out.push(v),
+            (None, None) => out.push(json!({ "connected": false, "provider": link.provider.name(), "repo": link.repo, "number": link.number, "url": web_url(&link) })),
+            (None, Some(sealed)) => fetch.push((key, link, sealed.clone())),
+        }
+    }
+
+    if !fetch.is_empty() {
+        state
+            .rate
+            .hit_up_to(
+                &format!("git-preview:{org}:{}", co.user.0.user_id),
+                now(),
+                PREVIEW_PER_MINUTE,
+            )
+            .map_err(ApiError::TooMany)?;
+    }
+
+    let generation = cache()
+        .lock()
+        .unwrap()
+        .generation
+        .get(&org)
+        .copied()
+        .unwrap_or_default();
+    let allow_local = state.settings.webhooks_allow_local;
+    let mut jobs = tokio::task::JoinSet::new();
+    for (key, link, sealed) in fetch {
+        let Some(token) = open(state.secret.expose(), org, &link.host, &sealed) else {
+            out.push(failed(&link, "disconnect and connect this server again"));
+            continue;
+        };
+        jobs.spawn(async move {
+            let _permit = gate().acquire().await.ok();
+            let answer = tokio::task::spawn_blocking(move || {
+                match call(
+                    link.provider,
+                    &link.host,
+                    &token,
+                    &api_path(&link),
+                    allow_local,
+                ) {
+                    Ok(v) => change(&link, &v),
+                    Err(e) => failed(&link, &e),
+                }
+            })
+            .await
+            .unwrap_or_else(
+                |_| json!({ "connected": true, "error": "the preview could not be fetched" }),
+            );
+            (key, answer)
+        });
+    }
+
+    while let Some(done) = jobs.join_next().await {
+        if let Ok((key, value)) = done {
+            remember(org, generation, key, &value, now());
+            out.push(value);
+        }
+    }
+
+    Ok(Json(json!({ "changes": out })))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn links_are_found_in_a_description_once_each() {
+        let html = "<p><a href=\"https://github.com/acme/shop/pull/42/files\">x</a> https://github.com/acme/shop/pull/42 https://gitlab.com/a/b/-/merge_requests/3 https://evil.example/a/b/pull/1</p>";
+        let links = links_in(html, &[]);
+        assert_eq!(links.len(), 2);
+        assert_eq!(links[0].number, 42);
+        assert_eq!(links[1].repo, "a/b");
+    }
 
     #[test]
     fn links_are_read_only_from_allowed_servers() {
@@ -545,15 +668,21 @@ mod tests {
     }
 
     #[test]
-    fn tokens_are_sealed_with_the_server_secret() {
-        let sealed = seal("server-secret-of-some-length", "glpat-abc");
+    fn tokens_are_sealed_with_the_server_secret_and_bound_to_their_place() {
+        let k = "server-secret-of-some-length";
+        let sealed = seal(k, 1, "gitlab.com", "glpat-abc");
         assert!(!sealed.contains("glpat"));
         assert_eq!(
-            open("server-secret-of-some-length", &sealed).as_deref(),
+            open(k, 1, "gitlab.com", &sealed).as_deref(),
             Some("glpat-abc")
         );
-        assert_eq!(open("another-secret-of-some-length", &sealed), None);
-        assert_ne!(sealed, seal("server-secret-of-some-length", "glpat-abc"));
+        assert_eq!(
+            open("another-secret-of-some-length", 1, "gitlab.com", &sealed),
+            None
+        );
+        assert_eq!(open(k, 2, "gitlab.com", &sealed), None);
+        assert_eq!(open(k, 1, "github.com", &sealed), None);
+        assert_ne!(sealed, seal(k, 1, "gitlab.com", "glpat-abc"));
     }
 
     #[test]

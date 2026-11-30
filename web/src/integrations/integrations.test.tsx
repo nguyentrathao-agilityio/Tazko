@@ -1,10 +1,21 @@
-import { describe, expect, it } from 'vitest'
-import { changeLinks } from '@/integrations/ChangePreviews'
+import { render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ChangePreviews } from '@/integrations/ChangePreviews'
 
-describe('change links', () => {
-  it('finds pull and merge request addresses in a description', () => {
-    const html =
-      '<p>See <a href="https://github.com/acme/shop/pull/42">#42</a> and https://git.example.com/team/shop/-/merge_requests/7 and https://github.com/acme/shop/pull/42 again, not https://github.com/acme/shop/issues/3</p>'
-    expect(changeLinks(html)).toEqual(['https://github.com/acme/shop/pull/42', 'https://git.example.com/team/shop/-/merge_requests/7'])
+afterEach(() => vi.unstubAllGlobals())
+
+describe('linked changes', () => {
+  it('shows connected pull and merge requests and hides the rest', async () => {
+    const changes = [
+      { connected: true, repo: 'acme/shop', number: 42, title: 'Fix checkout', state: 'merged', author: 'mai', url: 'https://github.com/acme/shop/pull/42' },
+      { connected: false, repo: 'acme/web', number: 3, url: 'https://github.com/acme/web/pull/3' },
+      { connected: true, repo: 'a/b', number: 1, url: 'https://gitlab.com/a/b/-/merge_requests/1', error: 'the token was refused' },
+    ]
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ changes }), { headers: { 'content-type': 'application/json' } })))
+    render(<ChangePreviews cardPath="/api/v1/c/acme/boards/7/cards/9" description="<p>x</p>" />)
+    expect((await screen.findByRole('link', { name: 'acme/shop#42' })).getAttribute('href')).toBe('https://github.com/acme/shop/pull/42')
+    expect(screen.getByText('merged')).toBeTruthy()
+    expect(screen.queryByText('acme/web#3')).toBeNull()
+    expect(screen.queryByText('a/b#1')).toBeNull()
   })
 })
