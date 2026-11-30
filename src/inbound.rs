@@ -17,18 +17,20 @@ use crate::cards::{end_of_list, open_list, open_list_or_first};
 use crate::db::{DbError, valid_slug};
 use crate::error::{ApiError, bad};
 use crate::events::{self, At};
+use crate::integrations::presets;
 use crate::projects::{Act, path_id};
 use crate::sanitize;
 use crate::session::{hash_token, now, random_token};
 use crate::state::AppState;
 use crate::undo;
 
-pub const MAX_BODY: usize = 64 * 1024;
+pub const MAX_BODY: usize = 1024 * 1024;
 pub const PER_MINUTE: u32 = 60;
 pub const ADDRESS_PER_MINUTE: u32 = 600;
 const KEEP_DELIVERIES: i64 = 200;
 const MAX_HOOKS: i64 = 20;
 const MAX_LABELS: usize = 20;
+const NOTE_LIMIT: usize = 300;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -38,6 +40,8 @@ pub struct Mapping {
     pub labels: String,
     pub due: String,
     pub external_id: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub preset: String,
 }
 
 impl Default for Mapping {
@@ -48,6 +52,7 @@ impl Default for Mapping {
             labels: "/labels".into(),
             due: "/due".into(),
             external_id: "/id".into(),
+            preset: String::new(),
         }
     }
 }
@@ -64,6 +69,29 @@ impl Mapping {
         .iter()
         .all(|p| p.is_empty() || (p.starts_with('/') && p.len() <= 200))
             && !self.title.is_empty()
+            && (self.preset.is_empty() || presets::known(&self.preset))
+    }
+
+    fn for_preset(self) -> Self {
+        if self.preset.is_empty() {
+            self
+        } else {
+            Self {
+                preset: self.preset,
+                ..Self::default()
+            }
+        }
+    }
+
+    pub fn incoming(&self, body: Value) -> Result<Result<Incoming, String>, String> {
+        if self.preset.is_empty() {
+            return read(&body, self).map(Ok);
+        }
+
+        match presets::apply(&self.preset, &body)? {
+            presets::Outcome::Card(card) => read(&card, self).map(Ok),
+            presets::Outcome::Skip(note) => Ok(Err(note)),
+        }
     }
 }
 
@@ -143,7 +171,7 @@ async fn list(board: Board) -> Result<Json<Value>, ApiError> {
         })
         .await?;
     Ok(Json(
-        json!({ "hooks": hooks, "defaults": Mapping::default() }),
+        json!({ "hooks": hooks, "defaults": Mapping::default(), "presets": presets::listed() }),
     ))
 }
 
@@ -167,10 +195,10 @@ async fn create(
         return Err(bad("give the webhook a name of up to 80 characters"));
     }
 
-    let mapping = body.mapping.unwrap_or_default();
+    let mapping = body.mapping.unwrap_or_default().for_preset();
     if !mapping.valid() {
         return Err(bad(
-            "each field must be a JSON pointer such as /title, and the title is required",
+            "each field must be a JSON pointer such as /title, the title is required, and the preset must be one of the listed ones",
         ));
     }
 
@@ -354,7 +382,7 @@ fn at<'a>(v: &'a Value, pointer: &str) -> Option<&'a Value> {
     (!pointer.is_empty()).then(|| v.pointer(pointer)).flatten()
 }
 
-fn text_at(v: &Value, pointer: &str) -> Option<String> {
+pub(crate) fn text_at(v: &Value, pointer: &str) -> Option<String> {
     match at(v, pointer)? {
         Value::String(s) => Some(s.clone()),
         Value::Number(n) => Some(n.to_string()),
@@ -487,7 +515,13 @@ fn log(
 ) -> rusqlite::Result<()> {
     c.execute(
         "INSERT INTO inbound_deliveries (hook_id, status, card_id, external_id, note) VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![hook, status.as_u16(), card, external, note],
+        params![
+            hook,
+            status.as_u16(),
+            card,
+            external,
+            note.chars().take(NOTE_LIMIT).collect::<String>()
+        ],
     )?;
     c.execute(
         "DELETE FROM inbound_deliveries WHERE hook_id = ?1 AND id <=
@@ -590,13 +624,26 @@ async fn receive(
 
     let parsed = serde_json::from_slice::<Value>(&body)
         .map_err(|_| (StatusCode::BAD_REQUEST, "the body is not JSON".to_string()))
-        .and_then(|v| read(&v, &hook.mapping).map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e)));
+        .and_then(|v| {
+            hook.mapping
+                .incoming(v)
+                .map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e))
+        });
     let result = db
         .write(move |c| {
             let tx = c.transaction()?;
-            let external = parsed.as_ref().ok().and_then(|i| i.external_id.clone());
+            let external = parsed
+                .as_ref()
+                .ok()
+                .and_then(|i| i.as_ref().ok())
+                .and_then(|i| i.external_id.clone());
             let outcome = match &parsed {
-                Ok(incoming) => apply(&tx, &hook, incoming)?,
+                Ok(Ok(incoming)) => apply(&tx, &hook, incoming)?,
+                Ok(Err(note)) => Ok(Done {
+                    card: None,
+                    status: StatusCode::ACCEPTED,
+                    note: note.clone(),
+                }),
                 Err(e) => Err(e.clone()),
             };
             match &outcome {
@@ -604,7 +651,7 @@ async fn receive(
                     &tx,
                     hook.id,
                     done.status,
-                    Some(done.card),
+                    done.card,
                     external.as_deref(),
                     &done.note,
                 )?,
@@ -625,7 +672,7 @@ async fn receive(
 }
 
 struct Done {
-    card: i64,
+    card: Option<i64>,
     status: StatusCode,
     note: String,
 }
@@ -769,5 +816,9 @@ fn apply(
     } else {
         format!("labels not on the board: {}", unknown.join(", "))
     };
-    Ok(Ok(Done { card, status, note }))
+    Ok(Ok(Done {
+        card: Some(card),
+        status,
+        note,
+    }))
 }

@@ -6,30 +6,33 @@ import { useLoad } from '@/ui/useLoad'
 import type { BoardData } from '@/board/types'
 import { SecretModal } from '@/tokens/SecretModal'
 
-type Mapping = { title: string; description: string; labels: string; due: string; external_id: string }
+type Mapping = { title: string; description: string; labels: string; due: string; external_id: string; preset?: string }
+type Preset = { id: string; name: string }
 type Hook = { id: number; name: string; list_id: number; mapping: Mapping; created_at: number; last_received: number | null; failures: number }
 type Delivery = { id: number; received_at: number; status: number; card_id: number | null; external_id: string | null; note: string }
 
-const FIELDS: (keyof Mapping)[] = ['title', 'description', 'labels', 'due', 'external_id']
+const FIELDS = ['title', 'description', 'labels', 'due', 'external_id'] as const
 
 export function Inbound({ board, base, run }: { board: BoardData; base: string; run: (fn: () => Promise<unknown>) => Promise<boolean> }) {
   const path = `${base}/inbound`
-  const { data, reload } = useLoad(() => api<{ hooks: Hook[]; defaults: Mapping }>('GET', path), path)
+  const { data, reload } = useLoad(() => api<{ hooks: Hook[]; defaults: Mapping; presets: Preset[] }>('GET', path), path)
   const [shown, setShown] = useState<{ name: string; url: string } | null>(null)
   const [open, setOpen] = useState<number | null>(null)
   const [adding, setAdding] = useState(false)
+  const [preset, setPreset] = useState('')
   const [asking, setAsking] = useState<{ id: number; kind: 'rotate' | 'revoke' } | null>(null)
   const listName = (id: number) => board.lists.find((l) => l.id === id)?.title ?? '—'
 
   const add = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     const form = new FormData(e.currentTarget)
-    const mapping = Object.fromEntries(FIELDS.map((f) => [f, String(form.get(`map-${f}`) ?? '').trim()]))
+    const mapping = preset ? { preset } : Object.fromEntries(FIELDS.map((f) => [f, String(form.get(`map-${f}`) ?? '').trim()]))
     const name = String(form.get('name') ?? '').trim()
     void run(async () => {
       const made = await api<{ url: string }>('POST', path, { name, list_id: Number(form.get('list')), mapping })
       setShown({ name, url: made.url })
       setAdding(false)
+      setPreset('')
       reload()
     })
   }
@@ -61,7 +64,8 @@ export function Inbound({ board, base, run }: { board: BoardData; base: string; 
               <b>{h.name}</b>
               <br />
               <small className="muted">
-                {t('inbound.into', { list: listName(h.list_id) })} · {h.last_received ? t('inbound.last', { when: ago(h.last_received) }) : t('inbound.never')}
+                {t('inbound.into', { list: listName(h.list_id) })}
+                {h.mapping.preset && ` · ${data.presets.find((p) => p.id === h.mapping.preset)?.name ?? h.mapping.preset}`} · {h.last_received ? t('inbound.last', { when: ago(h.last_received) }) : t('inbound.never')}
                 {h.failures > 0 && ` · ${t('inbound.failures', { n: h.failures })}`}
               </small>
             </span>
@@ -119,7 +123,19 @@ export function Inbound({ board, base, run }: { board: BoardData; base: string; 
               ))}
             </select>
           </div>
-          <details>
+          <div className="field">
+            <label htmlFor="ib-preset">{t('inbound.sender')}</label>
+            <select id="ib-preset" value={preset} onChange={(e) => setPreset(e.target.value)}>
+              <option value="">{t('inbound.anySender')}</option>
+              {data?.presets.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+            {preset && <small className="hint">{t('inbound.presetHint')}</small>}
+          </div>
+          <details hidden={!!preset}>
             <summary>{t('inbound.mapping')}</summary>
             <p className="hint">{t('inbound.mappingHint')}</p>
             {FIELDS.map((f) => (

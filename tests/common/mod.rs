@@ -1,5 +1,7 @@
 #![allow(dead_code)]
 
+pub mod hooks;
+
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, header};
