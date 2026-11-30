@@ -46,6 +46,12 @@ impl Provider {
             Provider::GitLab => "gitlab",
         }
     }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        [Provider::GitHub, Provider::GitLab]
+            .into_iter()
+            .find(|p| p.name() == s)
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -577,15 +583,19 @@ async fn changes(
         }
     }
 
-    if !fetch.is_empty() {
-        state
+    if !fetch.is_empty()
+        && state
             .rate
             .hit_up_to(
                 &format!("git-preview:{org}:{}", co.user.0.user_id),
                 now(),
                 PREVIEW_PER_MINUTE,
             )
-            .map_err(ApiError::TooMany)?;
+            .is_err()
+    {
+        for (_, link, _) in fetch.drain(..) {
+            out.push(failed(&link, "too many previews; try again in a minute"));
+        }
     }
 
     let generation = cache()

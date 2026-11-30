@@ -21,12 +21,14 @@ use crate::company::CompanyOwner;
 use crate::db::{DbError, valid_slug};
 use crate::error::{ApiError, bad};
 use crate::events::{self, At};
+use crate::inbound::{refused, slow_down};
 use crate::projects::{Act, path_id};
 use crate::session::{hex, now, random_token};
 use crate::state::AppState;
 
 const MAX_BODY: usize = 1024 * 1024;
 const PER_MINUTE: u32 = 120;
+const ADDRESS_PER_MINUTE: u32 = 600;
 const MAX_MENTIONS: usize = 50;
 const MAX_NUMBERS: usize = 20;
 const PURPOSE: &str = "events";
@@ -126,8 +128,8 @@ async fn set_rule(
     headers: HeaderMap,
     Json(body): Json<Rule>,
 ) -> Result<StatusCode, ApiError> {
-    board.writing(&headers, Act::Manage)?;
-    let id = board.id;
+    let by = board.writing(&headers, Act::Manage)?;
+    let (id, pid) = (board.id, board.project.id);
     board
         .project
         .db()
@@ -138,11 +140,20 @@ async fn set_rule(
                 return Ok(Err(bad("that list is not on this board")));
             }
 
-            c.execute(
+            let tx = c.transaction()?;
+            tx.execute(
                 "INSERT INTO board_code_rules (board_id, merged_list_id) VALUES (?1, ?2)
                  ON CONFLICT (board_id) DO UPDATE SET merged_list_id = excluded.merged_list_id",
                 params![id, body.merged_list_id],
             )?;
+            events::record(
+                &tx,
+                by,
+                "code_rule_set",
+                At::board(pid, id),
+                json!({ "merged_list": body.merged_list_id }),
+            )?;
+            tx.commit()?;
             Ok(Ok(()))
         })
         .await??;
@@ -159,37 +170,22 @@ pub struct Mention {
     pub merged: bool,
 }
 
-pub fn numbers(text: &str) -> Vec<i64> {
+pub fn refs(text: &str) -> Vec<i64> {
     let mut out = vec![];
-    let bytes = text.as_bytes();
-    for (i, _) in text.match_indices('#') {
-        if i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'&') {
+    let lower = text.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    for (i, _) in lower.match_indices("tz-") {
+        if i > 0 && bytes[i - 1].is_ascii_alphanumeric() {
             continue;
         }
 
-        let digits: String = text[i + 1..]
+        let digits: String = lower[i + 3..]
             .chars()
             .take_while(char::is_ascii_digit)
             .collect();
-        let next = text[i + 1 + digits.len()..].chars().next();
+        let next = lower[i + 3 + digits.len()..].chars().next();
         if (1..=9).contains(&digits.len())
             && !next.is_some_and(|c| c.is_alphanumeric())
-            && let Ok(n) = digits.parse()
-            && !out.contains(&n)
-        {
-            out.push(n);
-        }
-    }
-    out
-}
-
-pub fn branch_numbers(branch: &str) -> Vec<i64> {
-    let mut out = numbers(branch);
-    for part in branch.split('/') {
-        let digits: String = part.chars().take_while(char::is_ascii_digit).collect();
-        let rest = &part[digits.len()..];
-        if (1..=9).contains(&digits.len())
-            && (rest.is_empty() || rest.starts_with(['-', '_']))
             && let Ok(n) = digits.parse()
             && !out.contains(&n)
         {
@@ -216,12 +212,7 @@ fn text<'a>(v: &'a Value, pointer: &str) -> &'a str {
 pub fn mentions(provider: Provider, event: &str, v: &Value) -> Vec<Mention> {
     let mut out = vec![];
     let change = |title: &str, branch: &str, url: &str, state: &str, merged: bool| {
-        let mut numbers = numbers(title);
-        for n in branch_numbers(branch) {
-            if !numbers.contains(&n) {
-                numbers.push(n);
-            }
-        }
+        let numbers = refs(&format!("{title} {branch}"));
         Mention {
             kind: "change",
             url: url.to_string(),
@@ -264,16 +255,18 @@ pub fn mentions(provider: Provider, event: &str, v: &Value) -> Vec<Mention> {
             ));
         }
         (Provider::GitHub, "push") | (Provider::GitLab, "Push Hook") => {
-            let branch = text(v, "/ref").trim_start_matches("refs/heads/");
+            let deleted = v["deleted"].as_bool() == Some(true)
+                || text(v, "/after").chars().all(|c| c == '0') && !text(v, "/after").is_empty();
+            let branch = text(v, "/ref").strip_prefix("refs/heads/").unwrap_or("");
             let home = match provider {
                 Provider::GitHub => text(v, "/repository/html_url"),
                 Provider::GitLab => text(v, "/project/web_url"),
             };
-            let found = branch_numbers(branch);
-            if !found.is_empty() && !home.is_empty() && !branch.is_empty() {
+            let found = refs(branch);
+            if !found.is_empty() && !home.is_empty() && !branch.is_empty() && !deleted {
                 let tree = match provider {
-                    Provider::GitHub => format!("{home}/tree/{branch}"),
-                    Provider::GitLab => format!("{home}/-/tree/{branch}"),
+                    Provider::GitHub => format!("{home}/tree/{}", encode(branch)),
+                    Provider::GitLab => format!("{home}/-/tree/{}", encode(branch)),
                 };
                 out.push(Mention {
                     kind: "branch",
@@ -292,7 +285,7 @@ pub fn mentions(provider: Provider, event: &str, v: &Value) -> Vec<Mention> {
                 .take(MAX_MENTIONS)
             {
                 let message = commit["message"].as_str().unwrap_or("");
-                let found = numbers(message);
+                let found = refs(message);
                 if !found.is_empty() {
                     out.push(Mention {
                         kind: "commit",
@@ -308,6 +301,19 @@ pub fn mentions(provider: Provider, event: &str, v: &Value) -> Vec<Mention> {
         _ => {}
     }
     out
+}
+
+fn encode(branch: &str) -> String {
+    branch
+        .bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"-_./".contains(&b) {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
 }
 
 fn on_host(url: &str, host: &str) -> bool {
@@ -346,17 +352,6 @@ pub fn signed(provider: Provider, headers: &HeaderMap, body: &[u8], secret: &str
     }
 }
 
-fn refused(status: StatusCode, message: &str) -> Response {
-    (status, Json(json!({ "error": message }))).into_response()
-}
-
-struct Connected {
-    provider: Provider,
-    host: String,
-    secret: Option<String>,
-    actor: Option<i64>,
-}
-
 async fn receive(
     State(state): State<AppState>,
     Path((company, connection)): Path<(String, i64)>,
@@ -384,12 +379,13 @@ async fn receive(
     let Some(org) = org else {
         return Ok(missing());
     };
+    let from = crate::device::client_address(&headers, &state.settings.client_ip_header);
     if let Err(wait) = state.rate.hit_up_to(
-        &format!("git-events:{company}:{connection}"),
+        &format!("git-events:{company}:from:{from}"),
         now(),
-        PER_MINUTE,
+        ADDRESS_PER_MINUTE,
     ) {
-        return Err(ApiError::TooMany(wait));
+        return Ok(slow_down(wait));
     }
 
     let db = match state.dbs.tenant(&company) {
@@ -417,32 +413,33 @@ async fn receive(
     let Some((provider, host, sealed, actor)) = row else {
         return Ok(missing());
     };
-    let provider = match provider.as_str() {
-        "github" => Provider::GitHub,
-        "gitlab" => Provider::GitLab,
-        _ => return Ok(missing()),
-    };
-    let found = Connected {
-        provider,
-        secret: sealed.and_then(|s| open(state.secret.expose(), org, &place(&host), &s)),
-        host,
-        actor,
-    };
-    let Some(secret) = &found.secret else {
+    let Some(provider) = Provider::parse(&provider) else {
         return Ok(missing());
     };
-    if !signed(found.provider, &headers, &body, secret) {
+    let Some(secret) = sealed.and_then(|s| open(state.secret.expose(), org, &place(&host), &s))
+    else {
+        return Ok(missing());
+    };
+    if !signed(provider, &headers, &body, &secret) {
         return Ok(refused(
             StatusCode::UNAUTHORIZED,
             "the signature does not match",
         ));
     }
 
+    if let Err(wait) = state.rate.hit_up_to(
+        &format!("git-events:{company}:{connection}"),
+        now(),
+        PER_MINUTE,
+    ) {
+        return Ok(slow_down(wait));
+    }
+
     let owners = crate::webhooks::worker::owners(&state, &company).await?;
-    let Some(actor) = found.actor.filter(|a| owners.contains(a)) else {
+    let Some(actor) = actor.filter(|a| owners.contains(a)) else {
         return Ok(missing());
     };
-    let event_header = match found.provider {
+    let event_header = match provider {
         Provider::GitHub => "x-github-event",
         Provider::GitLab => "x-gitlab-event",
     };
@@ -454,28 +451,22 @@ async fn receive(
     let Ok(payload) = serde_json::from_slice::<Value>(&body) else {
         return Ok(refused(StatusCode::BAD_REQUEST, "the body is not JSON"));
     };
-    let host = if found.provider == Provider::GitHub {
-        "github.com".to_string()
-    } else {
-        found.host.clone()
-    };
-    let list: Vec<Mention> = mentions(found.provider, &event, &payload)
+    let list: Vec<Mention> = mentions(provider, &event, &payload)
         .into_iter()
         .filter(|m| on_host(&m.url, &host))
         .collect();
-    let (linked, moved) = db
-        .write(move |c| {
-            let tx = c.transaction()?;
-            let done = apply(&tx, connection, actor, &list)?;
-            tx.execute(
-                "UPDATE git_connections SET last_event_at = ?2 WHERE id = ?1",
-                params![connection, now()],
-            )?;
-            tx.commit()?;
-            Ok(done)
-        })
-        .await?;
-    Ok(Json(json!({ "linked": linked, "moved": moved })).into_response())
+    db.write(move |c| {
+        let tx = c.transaction()?;
+        apply(&tx, connection, actor, &list)?;
+        tx.execute(
+            "UPDATE git_connections SET last_event_at = ?2 WHERE id = ?1",
+            params![connection, now()],
+        )?;
+        tx.commit()?;
+        Ok(())
+    })
+    .await?;
+    Ok(Json(json!({ "received": true })).into_response())
 }
 
 pub fn apply(
@@ -496,10 +487,13 @@ pub fn apply(
             let card: Option<(i64, i64, i64, i64)> = c
                 .query_row(
                     "SELECT k.id, k.board_id, b.project_id, k.list_id FROM cards k
+                     JOIN lists l ON l.id = k.list_id
                      JOIN boards b ON b.id = k.board_id JOIN projects p ON p.id = b.project_id
-                     WHERE k.number = ?1 AND k.is_template = 0 AND k.archived_at IS NULL
-                       AND b.closed_at IS NULL AND p.deleted_at IS NULL AND p.archived_at IS NULL",
-                    [number],
+                     WHERE k.number = ?1 AND k.is_template = 0 AND k.archived_at IS NULL AND l.archived_at IS NULL
+                       AND b.closed_at IS NULL AND p.deleted_at IS NULL AND p.archived_at IS NULL
+                       AND EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.user_id = ?2)
+                       AND (b.restricted = 0 OR EXISTS (SELECT 1 FROM board_access a WHERE a.board_id = b.id AND a.user_id = ?2))",
+                    params![number, actor],
                     |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
                 )
                 .optional()?;
@@ -570,23 +564,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn card_numbers_are_read_from_titles_messages_and_branches() {
+    fn card_references_need_the_tz_prefix() {
         assert_eq!(
-            numbers("Fix #12 and #7, not a#3 or #4x or &#39;"),
+            refs("Fix TZ-12 and tz-7, not xtz-3, TZ-4x, #5 or Merge pull request #57"),
             vec![12, 7]
         );
-        assert_eq!(branch_numbers("feature/123-login"), vec![123]);
-        assert_eq!(branch_numbers("45_fix"), vec![45]);
-        assert_eq!(branch_numbers("release/2026"), vec![2026]);
-        assert_eq!(branch_numbers("v2-fix"), Vec::<i64>::new());
+        assert_eq!(refs("feature/tz-123-login"), vec![123]);
+        assert_eq!(refs("release/2026"), Vec::<i64>::new());
     }
 
     #[test]
     fn events_become_mentions() {
         let pr = json!({
             "action": "closed",
-            "pull_request": { "title": "Login #12", "state": "closed", "merged": true,
-                              "html_url": "https://github.com/a/b/pull/5", "head": { "ref": "feature/34-login" } },
+            "pull_request": { "title": "Login TZ-12", "state": "closed", "merged": true,
+                              "html_url": "https://github.com/a/b/pull/5", "head": { "ref": "feature/tz-34-login" } },
         });
         let m = mentions(Provider::GitHub, "pull_request", &pr);
         assert_eq!(m[0].numbers, vec![12, 34]);
@@ -594,18 +586,22 @@ mod tests {
         assert_eq!(m[0].state, "merged");
 
         let push = json!({
-            "ref": "refs/heads/56-api",
+            "ref": "refs/heads/tz-56-api",
             "project": { "web_url": "https://git.example.com/t/p" },
             "commits": [
-                { "message": "Add tests for #9\n\nlong body", "url": "https://git.example.com/t/p/-/commit/abc" },
+                { "message": "Add tests for TZ-9\n\nlong body", "url": "https://git.example.com/t/p/-/commit/abc" },
                 { "message": "no number", "url": "https://git.example.com/t/p/-/commit/def" },
             ],
         });
         let m = mentions(Provider::GitLab, "Push Hook", &push);
         assert_eq!(m.len(), 2);
         assert_eq!(m[0].kind, "branch");
-        assert_eq!(m[0].url, "https://git.example.com/t/p/-/tree/56-api");
-        assert_eq!(m[1].title, "Add tests for #9");
+        assert_eq!(m[0].url, "https://git.example.com/t/p/-/tree/tz-56-api");
+        assert_eq!(m[1].title, "Add tests for TZ-9");
+        let tag = json!({ "ref": "refs/tags/tz-1", "project": { "web_url": "https://git.example.com/t/p" }, "commits": [] });
+        assert!(mentions(Provider::GitLab, "Push Hook", &tag).is_empty());
+        let gone = json!({ "ref": "refs/heads/tz-1", "deleted": true, "repository": { "html_url": "https://github.com/a/b" }, "commits": [] });
+        assert!(mentions(Provider::GitHub, "push", &gone).is_empty());
         assert!(on_host(&m[1].url, "git.example.com"));
         assert!(!on_host("https://evil.example/x", "git.example.com"));
         assert!(!on_host(

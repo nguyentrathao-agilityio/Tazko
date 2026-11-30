@@ -514,14 +514,14 @@ fn log(
     Ok(())
 }
 
-fn refused(status: StatusCode, message: &str) -> Response {
+pub(crate) fn refused(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({ "error": message }))).into_response()
 }
 
-fn slow_down(wait: i64) -> Response {
+pub(crate) fn slow_down(wait: i64) -> Response {
     let mut res = refused(
         StatusCode::TOO_MANY_REQUESTS,
-        "too many requests for this webhook; wait a minute and try again",
+        "too many requests; wait a minute and try again",
     );
     if let Ok(v) = wait.to_string().parse() {
         res.headers_mut().insert(axum::http::header::RETRY_AFTER, v);

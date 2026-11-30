@@ -17,6 +17,7 @@ export function CodeRule({ board, base, run }: { board: BoardData; base: string;
         <label htmlFor="code-merged">{t('codeRule.merged')}</label>
         <select id="code-merged" value={data.merged_list_id ?? ''} onChange={(e) => save(e.target.value)} style={{ width: '100%' }}>
           <option value="">{t('codeRule.stay')}</option>
+          {data.merged_list_id && !board.lists.some((l) => l.id === data.merged_list_id) && <option value={data.merged_list_id}>{t('codeRule.archived')}</option>}
           {board.lists.map((l) => (
             <option key={l.id} value={l.id}>
               {l.title}

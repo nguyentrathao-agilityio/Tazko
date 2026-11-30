@@ -235,6 +235,10 @@ async fn signed_git_events_link_cards_by_number_and_move_merged_ones() {
         .unwrap()
         .write(move |c| {
             c.execute("INSERT OR IGNORE INTO people (id, name) VALUES (?1, 'Boss')", [boss_id])?;
+            c.execute(
+                "INSERT OR IGNORE INTO project_members (project_id, user_id, role) SELECT id, ?1, 'member' FROM projects",
+                [boss_id],
+            )?;
             Ok(c.execute(
                 "INSERT INTO git_connections (provider, host, account, token, created_by) VALUES ('github', 'github.com', 'bot', 'x', ?1)",
                 [boss_id],
@@ -338,22 +342,22 @@ async fn signed_git_events_link_cards_by_number_and_move_merged_ones() {
     };
     let opened = json!({
         "action": "opened",
-        "pull_request": { "title": format!("Login page #{number}"), "state": "open", "merged": false,
+        "pull_request": { "title": format!("Login page TZ-{number}"), "state": "open", "merged": false,
                           "html_url": "https://github.com/acme/shop/pull/5", "head": { "ref": "login" } },
     });
     let (s, _) = send(opened.clone(), "wrong").await;
     assert_eq!(s, StatusCode::UNAUTHORIZED);
     let (s, v) = send(opened, &secret).await;
     assert_eq!(s, StatusCode::OK, "{v}");
-    assert_eq!(v, json!({ "linked": 1, "moved": 0 }));
+    assert_eq!(v, json!({ "received": true }));
 
     let merged = json!({
         "action": "closed",
-        "pull_request": { "title": format!("Login page #{number}"), "state": "closed", "merged": true,
+        "pull_request": { "title": format!("Login page TZ-{number}"), "state": "closed", "merged": true,
                           "html_url": "https://github.com/acme/shop/pull/5", "head": { "ref": "login" } },
     });
     let (_, v) = send(merged, &secret).await;
-    assert_eq!(v, json!({ "linked": 0, "moved": 1 }));
+    assert_eq!(v, json!({ "received": true }));
     let (_, c) = req(
         &w.app,
         &w.member,
@@ -379,13 +383,56 @@ async fn signed_git_events_link_cards_by_number_and_move_merged_ones() {
 
     let elsewhere = json!({
         "action": "opened",
-        "pull_request": { "title": format!("Phish #{number}"), "state": "open",
+        "pull_request": { "title": format!("Phish TZ-{number}"), "state": "open",
                           "html_url": "https://evil.example/pull/1", "head": { "ref": "x" } },
     });
-    let (_, v) = send(elsewhere, &secret).await;
+    send(elsewhere, &secret).await;
+    let (_, changes) = req(
+        &w.app,
+        &w.member,
+        Method::GET,
+        &format!("{C}/boards/{}/cards/{id}/changes", w.board),
+        None,
+    )
+    .await;
     assert_eq!(
-        v,
-        json!({ "linked": 0, "moved": 0 }),
+        changes["linked"].as_array().unwrap().len(),
+        1,
         "links must point at the connected server"
+    );
+
+    let (board, owner_id) = (w.board, w.owner.id);
+    w.app
+        .state
+        .dbs
+        .tenant("company-a")
+        .unwrap()
+        .write(move |c| {
+            c.execute("UPDATE boards SET restricted = 1 WHERE id = ?1", [board])?;
+            Ok(c.execute(
+                "INSERT INTO board_access (board_id, user_id) VALUES (?1, ?2)",
+                [board, owner_id],
+            )?)
+        })
+        .await
+        .unwrap();
+    let hidden = json!({
+        "action": "opened",
+        "pull_request": { "title": format!("More TZ-{number}"), "state": "open",
+                          "html_url": "https://github.com/acme/shop/pull/6", "head": { "ref": "y" } },
+    });
+    send(hidden, &secret).await;
+    let (_, changes) = req(
+        &w.app,
+        &w.owner,
+        Method::GET,
+        &format!("{C}/boards/{}/cards/{id}/changes", w.board),
+        None,
+    )
+    .await;
+    assert_eq!(
+        changes["linked"].as_array().unwrap().len(),
+        1,
+        "no links on a board the connecting owner cannot see"
     );
 }

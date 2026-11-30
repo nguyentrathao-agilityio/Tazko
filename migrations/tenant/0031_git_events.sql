@@ -13,8 +13,6 @@ CREATE TABLE card_code_links (
     UNIQUE (card_id, url)
 );
 
-CREATE INDEX card_code_links_card ON card_code_links (card_id);
-
 CREATE TABLE board_code_rules (
     board_id INTEGER PRIMARY KEY REFERENCES boards (id) ON DELETE CASCADE,
     merged_list_id INTEGER REFERENCES lists (id) ON DELETE SET NULL

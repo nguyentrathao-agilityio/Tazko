@@ -19,6 +19,13 @@ export function GitConnections({ path }: { path: string }) {
   const { error, run } = useRun(reload)
   const [asking, setAsking] = useState<number | null>(null)
   const [events, setEvents] = useState<{ host: string; text: string } | null>(null)
+  const [replacing, setReplacing] = useState<number | null>(null)
+  const setUp = (c: Connection) =>
+    void run(async () => {
+      const made = await api<{ url: string; secret: string }>('POST', `${path}/${c.id}/events`)
+      setReplacing(null)
+      setEvents({ host: c.host, text: `${made.url}\n${made.secret}` })
+    })
   const free = (data?.hosts ?? []).filter((h) => !data?.connections.some((c) => c.host === h.host))
 
   const add = (e: FormEvent<HTMLFormElement>) => {
@@ -49,7 +56,16 @@ export function GitConnections({ path }: { path: string }) {
                 {c.last_event_at && ` · ${t('git.lastEvent', { when: when(c.last_event_at) })}`}
               </small>
             </div>
-            {asking === c.id ? (
+            {replacing === c.id ? (
+              <>
+                <button type="button" className="btn sm danger" onClick={() => setUp(c)}>
+                  {t('git.confirmReplace')}
+                </button>
+                <button type="button" className="btn sm" onClick={() => setReplacing(null)}>
+                  {t('common.cancel')}
+                </button>
+              </>
+            ) : asking === c.id ? (
               <>
                 <button type="button" className="btn sm danger" onClick={() => void run(() => api('DELETE', `${path}/${c.id}`)).then(() => setAsking(null))}>
                   {t('git.confirmRemove')}
@@ -60,17 +76,8 @@ export function GitConnections({ path }: { path: string }) {
               </>
             ) : (
               <>
-                <button
-                  type="button"
-                  className="btn sm"
-                  onClick={() =>
-                    void run(async () => {
-                      const made = await api<{ url: string; secret: string }>('POST', `${path}/${c.id}/events`)
-                      setEvents({ host: c.host, text: `${made.url}\n${made.secret}` })
-                    })
-                  }
-                >
-                  {t('git.events')}
+                <button type="button" className="btn sm" onClick={() => (c.events ? setReplacing(c.id) : setUp(c))}>
+                  {c.events ? t('git.replaceEvents') : t('git.events')}
                 </button>
                 <button type="button" className="btn sm" onClick={() => setAsking(c.id)}>
                   {t('git.remove')}
