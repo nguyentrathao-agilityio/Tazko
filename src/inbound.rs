@@ -17,7 +17,6 @@ use crate::cards::{end_of_list, open_list, open_list_or_first};
 use crate::db::{DbError, valid_slug};
 use crate::error::{ApiError, bad};
 use crate::events::{self, At};
-use crate::import::file::iso_time;
 use crate::projects::{Act, path_id};
 use crate::sanitize;
 use crate::session::{hash_token, now, random_token};
@@ -93,15 +92,8 @@ fn managing(board: &Board) -> Result<(), ApiError> {
     }
 }
 
-async fn audit(
-    state: &AppState,
-    by: i64,
-    org: i64,
-    action: &'static str,
-    name: String,
-    hook: i64,
-) -> Result<(), ApiError> {
-    state
+async fn audit(state: &AppState, by: i64, org: i64, action: &'static str, name: String, hook: i64) {
+    let wrote = state
         .dbs
         .control()
         .write(move |c| {
@@ -115,8 +107,10 @@ async fn audit(
             )?;
             Ok(())
         })
-        .await?;
-    Ok(())
+        .await;
+    if let Err(e) = wrote {
+        eprintln!("tazko: cannot write the audit entry {action} for hook {hook}: {e}");
+    }
 }
 
 async fn list(board: Board) -> Result<Json<Value>, ApiError> {
@@ -220,7 +214,7 @@ async fn create(
         name,
         hook,
     )
-    .await?;
+    .await;
     let url = address(&state, &board.project.company.slug, &token);
     Ok((StatusCode::CREATED, Json(json!({ "id": hook, "url": url }))))
 }
@@ -251,7 +245,8 @@ async fn retire(
         })
         .await?
         .ok_or(ApiError::NotFound)?;
-    audit(state, by, board.project.company.org_id, action, name, hook).await
+    audit(state, by, board.project.company.org_id, action, name, hook).await;
+    Ok(())
 }
 
 async fn rotate(
@@ -368,18 +363,46 @@ fn text_at(v: &Value, pointer: &str) -> Option<String> {
     }
 }
 
+fn clock(time: &str) -> Option<i64> {
+    let mut parts = time.split(':');
+    let num = |p: Option<&str>| p.filter(|p| p.len() == 2)?.parse::<i64>().ok();
+    let h = num(parts.next())?;
+    let m = num(parts.next())?;
+    let s = match parts.next() {
+        None => 0,
+        Some(s) => num(Some(s.split_once('.').map_or(s, |(whole, _)| whole)))?,
+    };
+    (parts.next().is_none() && h < 24 && m < 60 && s < 61).then_some(h * 3600 + m * 60 + s.min(59))
+}
+
 fn instant(s: &str) -> Option<i64> {
+    let b = s.as_bytes();
+    if b.len() < 10 || b[4] != b'-' || b[7] != b'-' {
+        return None;
+    }
+
     let num = |r: std::ops::Range<usize>| s.get(r)?.parse::<i64>().ok();
     let (y, m, d) = (num(0..4)?, num(5..7)?, num(8..10)?);
     if !(1970..=9999).contains(&y) || !(1..=12).contains(&m) || d < 1 || d > days_in_month(y, m) {
         return None;
     }
 
-    if s.len() == 10 {
-        return Some(days_from_civil(y, m, d) * 86_400 + 12 * 3600);
-    }
-
-    iso_time(s)
+    let day = days_from_civil(y, m, d) * 86_400;
+    let Some(rest) = s.get(10..).filter(|r| !r.is_empty()) else {
+        return Some(day + 12 * 3600);
+    };
+    let rest = rest.strip_prefix(['T', 't', ' '])?;
+    let (time, offset) = match rest.strip_suffix(['Z', 'z']) {
+        Some(time) => (time, 0),
+        None => match rest.rfind(['+', '-']) {
+            Some(at) => {
+                let sign = if rest[at..].starts_with('-') { -1 } else { 1 };
+                (&rest[..at], sign * clock(&rest[at + 1..])?)
+            }
+            None => (rest, 0),
+        },
+    };
+    Some(day + clock(time)? - offset)
 }
 
 fn due_at(v: &Value, pointer: &str) -> Result<Option<i64>, String> {
@@ -388,6 +411,10 @@ fn due_at(v: &Value, pointer: &str) -> Result<Option<i64>, String> {
         Some(Value::Number(n)) => n.as_i64(),
         Some(Value::String(s)) => {
             let s = s.trim();
+            if s.is_empty() {
+                return Ok(None);
+            }
+
             instant(s).or_else(|| s.parse().ok())
         }
         Some(_) => None,
@@ -474,11 +501,15 @@ fn refused(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({ "error": message }))).into_response()
 }
 
-fn limited(state: &AppState, key: &str, most: u32) -> Result<(), ApiError> {
-    state
-        .rate
-        .hit_up_to(key, now(), most)
-        .map_err(ApiError::TooMany)
+fn slow_down(wait: i64) -> Response {
+    let mut res = refused(
+        StatusCode::TOO_MANY_REQUESTS,
+        "too many requests for this webhook; wait a minute and try again",
+    );
+    if let Ok(v) = wait.to_string().parse() {
+        res.headers_mut().insert(axum::http::header::RETRY_AFTER, v);
+    }
+    res
 }
 
 async fn receive(
@@ -509,11 +540,14 @@ async fn receive(
     }
 
     let from = crate::device::client_address(&headers, &state.settings.client_ip_header);
-    limited(
-        &state,
+    if let Err(wait) = state.rate.hit_up_to(
         &format!("inbound:{company}:from:{from}"),
+        now(),
         ADDRESS_PER_MINUTE,
-    )?;
+    ) {
+        return Ok(slow_down(wait));
+    }
+
     let db = match state.dbs.tenant(&company) {
         Ok(db) => db,
         Err(DbError::Missing(_)) | Err(DbError::BadSlug(_)) => return Ok(missing()),
@@ -546,15 +580,21 @@ async fn receive(
     let Some(hook) = hook else {
         return Ok(missing());
     };
-    limited(
-        &state,
-        &format!("inbound:{company}:{}", hook.id),
-        PER_MINUTE,
-    )?;
-
-    let parsed = serde_json::from_slice::<Value>(&body)
-        .map_err(|_| (StatusCode::BAD_REQUEST, "the body is not JSON".to_string()))
-        .and_then(|v| read(&v, &hook.mapping).map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e)));
+    let wait = state
+        .rate
+        .hit_up_to(&format!("inbound:{company}:{}", hook.id), now(), PER_MINUTE)
+        .err();
+    let parsed = match wait {
+        Some(_) => Err((
+            StatusCode::TOO_MANY_REQUESTS,
+            "too many requests for this webhook".to_string(),
+        )),
+        None => serde_json::from_slice::<Value>(&body)
+            .map_err(|_| (StatusCode::BAD_REQUEST, "the body is not JSON".to_string()))
+            .and_then(|v| {
+                read(&v, &hook.mapping).map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e))
+            }),
+    };
     let result = db
         .write(move |c| {
             let tx = c.transaction()?;
@@ -584,6 +624,7 @@ async fn receive(
             Json(json!({ "card": done.card, "created": done.status == StatusCode::CREATED, "note": done.note })),
         )
             .into_response(),
+        Err(_) if wait.is_some() => slow_down(wait.unwrap_or(60)),
         Err((status, note)) => refused(status, &note),
     })
 }
@@ -657,7 +698,8 @@ fn apply(
             tx.execute(
                 "UPDATE cards SET title = ?2, description = coalesce(?3, description),
                         description_text = coalesce(?4, description_text), due_at = coalesce(?5, due_at), updated_at = ?6
-                 WHERE id = ?1",
+                 WHERE id = ?1 AND (title IS NOT ?2 OR (?3 IS NOT NULL AND description IS NOT ?3)
+                                    OR (?5 IS NOT NULL AND due_at IS NOT ?5))",
                 params![card, incoming.title, html, text, incoming.due, now()],
             )?;
             let after = undo::column_values(tx, card, COLUMNS)?;
@@ -671,9 +713,6 @@ fn apply(
                     };
                     changed.insert(col.into(), shown);
                 }
-            }
-            if !changed.is_empty() {
-                undo::remember(tx, hook.actor, hook.board, card, "fields", before, after)?;
             }
             (card, StatusCode::OK, changed)
         }
@@ -710,8 +749,13 @@ fn apply(
     };
     let at = At::card(hook.project, hook.board, card);
     if !changed.is_empty() {
+        let kind = if changed.len() == 1 && changed.contains_key("title") {
+            "card_renamed"
+        } else {
+            "card_updated"
+        };
         changed.insert("via".into(), json!("inbound"));
-        events::record(tx, hook.actor, "card_updated", at, Value::Object(changed))?;
+        events::record(tx, hook.actor, kind, at, Value::Object(changed))?;
     }
 
     let (labels, unknown) = board_labels(tx, hook.board, &incoming.labels)?;

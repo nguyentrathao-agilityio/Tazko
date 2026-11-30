@@ -133,7 +133,7 @@ export function Inbound({ board, base, run }: { board: BoardData; base: string; 
           </div>
         </form>
       ) : (
-        <button type="button" className="btn sm" style={{ marginTop: 12 }} onClick={() => setAdding(true)}>
+        <button type="button" className="btn sm" style={{ marginTop: 12 }} disabled={!data} onClick={() => setAdding(true)}>
           {t('inbound.add')}
         </button>
       )}

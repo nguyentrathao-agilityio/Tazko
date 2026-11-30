@@ -198,7 +198,7 @@ async fn an_incoming_webhook_creates_then_updates_a_card_by_its_external_id() {
         })
         .await
         .unwrap();
-    assert_eq!(kinds, vec!["card_created", "label_added", "card_updated"]);
+    assert_eq!(kinds, vec!["card_created", "label_added", "card_renamed"]);
 
     let (s, _) = post_raw(&w.app, &url, "not json").await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
@@ -388,4 +388,11 @@ fn due_dates_accept_dates_and_iso_times() {
     assert!(due(json!("2030-02-31")).is_err());
     assert_eq!(due(json!("2028-02-29")).map(|d| d.is_some()), Ok(true));
     assert!(due(json!("2030-01-02T25:00:00Z")).is_err());
+    assert_eq!(due(json!("2030-01-02T12:00Z")), Ok(Some(1_893_585_600)));
+    assert_eq!(
+        due(json!("2030-01-02T19:00+07:00")),
+        Ok(Some(1_893_585_600))
+    );
+    assert_eq!(due(json!("1980112012")), Ok(Some(1_980_112_012)));
+    assert_eq!(due(json!("")), Ok(None));
 }

@@ -12,7 +12,7 @@ Content-Type: application/json
 ```
 
 - Answer `201` with `{ "card": 142, "created": true }` for a new card, `200` when a card with the same `id` from this webhook already exists and was updated.
-- `400` the body is not JSON, `413` larger than 64 KB (refused before it is read, so it is not in the delivery log), `422` no title at the mapped place, `409` the board is closed, `429` more than 60 requests a minute to one webhook, or 600 a minute from one client address to the webhooks of one company (with `Retry-After`), `404` unknown, replaced or turned-off address.
+- `400` the body is not JSON, `413` larger than 64 KB (refused before it is read, so it is not in the delivery log; neither are requests refused by the per-address limit), `422` no title at the mapped place, `409` the board is closed, `429` more than 60 requests a minute to one webhook, or 600 a minute from one client address to the webhooks of one company (with `Retry-After`), `404` unknown, replaced or turned-off address.
 - No cookie or CSRF token is used: the secret in the address is the only credential. Treat the address like a password.
 
 ## Field mapping
@@ -26,4 +26,6 @@ Each field is a JSON pointer into the body. Defaults: title `/title`, descriptio
 - Webhooks can be managed only from a signed-in session, not with an API token, so a revoked token leaves no webhook behind.
 - A mapped card in an archived list is not updated; a new card is added instead.
 - Cards are changed in the name of that owner: the activity log shows their name.
-- Every request is logged (status, card, id, note); the last 200 per webhook are kept and shown under Deliveries. Adding, replacing and turning off a webhook is written to the company audit log.
+- Changes show in the card activity like edits made by hand, but they are not added to anyone's undo history. A delivery that changes nothing leaves the card as it is.
+- If the audit entry cannot be written, the webhook still works and the address is still shown; the failure is written to the server log.
+- Every request for a known address is logged (status, card, id, note); the last 200 per webhook are kept and shown under Deliveries. Adding, replacing and turning off a webhook is written to the company audit log.
