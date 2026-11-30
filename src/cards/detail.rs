@@ -167,7 +167,7 @@ async fn view(board: Board, Path(params): Params) -> Result<Json<Value>, ApiErro
             let row = c
                 .query_row(
                     "SELECT k.title, k.description, k.start_at, k.due_at, k.done, k.cover, k.list_id, l.title,
-                            k.archived_at IS NOT NULL, k.created_at, k.created_by, k.cover_attachment, k.is_template, k.recurrence
+                            k.archived_at IS NOT NULL, k.created_at, k.created_by, k.cover_attachment, k.is_template, k.recurrence, k.number
                      FROM cards k JOIN lists l ON l.id = k.list_id WHERE k.id = ?1 AND k.board_id = ?2",
                     params![card, id],
                     |r| {
@@ -186,6 +186,7 @@ async fn view(board: Board, Path(params): Params) -> Result<Json<Value>, ApiErro
                                 "cover_image": r.get::<_, Option<i64>>(11)?,
                                 "is_template": r.get::<_, bool>(12)?,
                                 "recurrence": r.get::<_, Option<String>>(13)?,
+                                "number": r.get::<_, Option<i64>>(14)?,
                             }),
                             r.get::<_, Option<i64>>(10)?,
                         ))
@@ -368,6 +369,9 @@ async fn update(
 
             let was_done: bool =
                 tx.query_row("SELECT done FROM cards WHERE id = ?1", [card], |r| r.get(0))?;
+            let mut columns: Vec<&str> = sets.iter().map(|(col, _)| *col).collect();
+            columns.push("recurrence");
+            let before = crate::undo::column_values(&tx, card, &columns)?;
             for (col, v) in &sets {
                 tx.execute(
                     &format!("UPDATE cards SET {col} = ?2, updated_at = ?3 WHERE id = ?1"),
@@ -410,7 +414,11 @@ async fn update(
                     }
                     events::record(&tx, by, "card_repeated", at, r.clone())?
                 }
-                None => events::record(&tx, by, kind, at, Value::Object(changed))?,
+                None => {
+                    let after = crate::undo::column_values(&tx, card, &columns)?;
+                    crate::undo::remember(&tx, by, id, card, "fields", before, after)?;
+                    events::record(&tx, by, kind, at, Value::Object(changed))?
+                }
             };
             tx.commit()?;
             Ok(Ok(repeated))
@@ -545,6 +553,7 @@ async fn set_label(
                 )?
             };
             if n > 0 {
+                crate::undo::remember(&tx, by, id, card, "label", json!({ "id": label, "on": !body.on }), json!({ "id": label, "on": body.on }))?;
                 let kind = if body.on { "label_added" } else { "label_removed" };
                 events::record(&tx, by, kind, At::card(pid, id, card), json!({ "label": label }))?;
             }
@@ -590,6 +599,7 @@ async fn set_member(
                 )?
             };
             if n > 0 {
+                crate::undo::remember(&tx, by, id, card, "member", json!({ "id": user, "on": !body.on }), json!({ "id": user, "on": body.on }))?;
                 let kind = if body.on { "member_assigned" } else { "member_unassigned" };
                 events::record(&tx, by, kind, At::card(pid, id, card), json!({ "user": user }))?;
                 if body.on {

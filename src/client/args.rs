@@ -191,6 +191,13 @@ pub enum CardAction {
         #[command(flatten)]
         out: Out,
     },
+    #[command(about = "Attach a file to a card, for example a report.html to preview in the card")]
+    Attach {
+        card: String,
+        file: std::path::PathBuf,
+        #[command(flatten)]
+        out: Out,
+    },
 }
 
 #[derive(Subcommand, Debug)]

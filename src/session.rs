@@ -21,6 +21,11 @@ pub struct SessionUser {
     pub token: Option<std::sync::Arc<crate::api::tokens::TokenLimits>>,
 }
 
+pub fn last_daily_slot(at: i64, hour: i64) -> i64 {
+    let slot = at - at.rem_euclid(86_400) + hour * 3600;
+    if slot > at { slot - 86_400 } else { slot }
+}
+
 pub fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

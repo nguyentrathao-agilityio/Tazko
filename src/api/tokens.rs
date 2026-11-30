@@ -104,6 +104,8 @@ impl TokenLimits {
         if route.ends_with("/tokens")
             || route.ends_with("/tokens/{token}")
             || route.ends_with("/live")
+            || route.ends_with("/boards/{board}/inbound")
+            || route.contains("/boards/{board}/inbound/{hook}")
         {
             return false;
         }
@@ -721,6 +723,10 @@ mod tests {
         assert!(
             !limits(Scope::Manage, None)
                 .allows_route(&Method::GET, "/api/v1/c/{company}/boards/{board}/live")
+        );
+        assert!(
+            !limits(Scope::Manage, None)
+                .allows_route(&Method::POST, "/api/v1/c/{company}/boards/{board}/inbound")
         );
         assert!(t.allows_route(&Method::GET, "/api/v1/me/cards"));
         let company = TokenLimits {

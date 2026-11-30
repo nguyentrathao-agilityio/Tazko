@@ -22,6 +22,7 @@ Company owners add webhooks under **Integrations → Webhooks**. Tazko then send
 | `comment.created` | Someone comments on a card |
 | `member.added` | Someone is added to a project, accepts a project invite or is made a project owner |
 | `board.created` | A board is made |
+| `board.digest` | Once a day at the chosen hour: a summary of each board with something to report (one delivery per board) |
 | `ping` | **Send test event** was clicked |
 
 ## The message
@@ -56,9 +57,21 @@ Tazko-Signature: t=1763600000,v1=5f0c…e2
 }
 ```
 
-Extra fields by event: `card.updated` has `changed` (the names of the fields that changed), `card.moved` has `from_list`, `comment.created` has `comment` (`id`, `body`, `created_at`), `member.added` has `member` and `role`. Times are Unix seconds.
+Extra fields by event: `board.digest` has `period` (`from`, `to`) and four sections, `due_soon` (open cards due in the next 24 hours), `overdue` (open cards past their due date), `completed` (cards marked done in the last 24 hours) and `created` (cards added in the last 24 hours). Each section is `{ "count": n, "cards": [{ "id", "title", "list", "due_at" }] }` with at most 20 cards; `count` stops at 200. Boards with nothing in any section are skipped, and so are closed boards and archived projects. The hour is chosen when the webhook is added (stored as a UTC hour, `digest_hour`, default 01:00 UTC); a webhook added after today's hour sends its first summary tomorrow. Each summary covers the time since the previous one (at most one day). The hour can be changed on the webhook's row (or `PATCH /api/v1/c/{company}/webhooks/{hook}` with `digest_hour`); changing it, or resuming a paused webhook, waits for the next time that hour comes round. The page converts your local hour to a whole UTC hour, so in a time zone with a half-hour offset the summary arrives half an hour early, and it moves by an hour when daylight saving starts or ends. `card.updated` has `changed` (the names of the fields that changed), `card.moved` has `from_list`, `comment.created` has `comment` (`id`, `body`, `created_at`), `member.added` has `member` and `role`. Times are Unix seconds.
 
 Tazko waits 10 seconds for an answer and does not follow redirects. Any `2xx` answer counts as delivered.
+
+## Slack channels
+
+A webhook can post to a Slack channel instead of sending JSON: choose **Send as → Slack channel messages** and paste a Slack incoming webhook address (`https://hooks.slack.com/services/…`; in Slack: create an app, turn on *Incoming Webhooks* and add one for the channel). Any other address is refused for this format.
+
+- The same events, project choice, retries, deliveries log and pause apply. Each event becomes one short message, for example "*Mai* moved *Ship the beta* from To do to Doing on Sprint 12", with a link to the card; comments are quoted (up to 300 characters).
+- `board.digest` becomes a daily summary per board: overdue, due in the next 24 hours, completed and new cards, five of each with a link and "…and N more".
+- Text from cards and names is escaped: `<`, `>` and `&` are encoded (so no `<!channel>`, mentions or hidden links), and formatting characters, `@`, `:` and `.` get an invisible space so they cannot bold text, mention people or turn names into links. People without a name are shown by the part of their email before `@`, never the full address. Link previews and name linking are off.
+- Messages to one channel go out one at a time, oldest first (one every few seconds), so they arrive in order and stay under the channel's rate limit.
+- The Slack address works like a password: the webhook list shows only its start (`https://hooks.slack.com/services/T…/…`). No signing secret is shown or sent for this format.
+- **Send test event** posts "Test message from Tazko" to the channel.
+- Not included yet: link previews of Tazko addresses posted in Slack, a `/tazko` command and buttons in messages.
 
 ## Checking the signature
 

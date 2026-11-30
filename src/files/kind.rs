@@ -104,13 +104,17 @@ const TEXT: &[(&str, &str)] = &[
     ("json", "application/json"),
     ("yaml", PLAIN),
     ("yml", PLAIN),
+    ("html", HTML),
+    ("htm", HTML),
 ];
 
 const IMAGE_NAMES: &[&str] = &[
     "png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "heic", "avif", "ico",
 ];
 
-const NEVER: &[&str] = &["svg", "svgz", "html", "htm", "xhtml", "xml", "js", "mjs"];
+const NEVER: &[&str] = &["svg", "svgz", "xhtml", "xml", "js", "mjs"];
+
+pub const HTML: &str = "text/html; charset=utf-8";
 
 pub fn is_media(mime: &str) -> bool {
     mime.starts_with("video/") || mime.starts_with("audio/")
@@ -232,7 +236,7 @@ mod tests {
 
     #[test]
     fn web_pages_scripts_and_programs_are_refused() {
-        for name in ["x.svg", "x.html", "x.HTM", "x.js", "x.xml"] {
+        for name in ["x.svg", "x.js", "x.xml", "x.xhtml"] {
             assert!(check(name, b"<svg onload=alert(1)>").is_err(), "{name}");
         }
         assert!(check("setup.exe", b"MZ\x90\0").is_err());
@@ -259,6 +263,23 @@ mod tests {
         assert!(is_media_name("Demo.MP4") && !is_media_name("demo.png"));
         assert!(could_be_media("a.mp4", mp4) && !could_be_media("a.mp4", &[b'x'; 64]));
         assert!(could_be_media("a.mp4", b"short") && could_be_media("a.png", b"anything"));
+    }
+
+    #[test]
+    fn web_pages_are_stored_as_html_only_when_they_are_text() {
+        assert_eq!(
+            check("report.html", b"<!doctype html><p>hi</p>")
+                .unwrap()
+                .mime,
+            HTML
+        );
+        assert_eq!(check("old.HTM", b"<p>hi</p>").unwrap().mime, HTML);
+        assert!(check("page.html", b"\0\x01binary").is_err());
+        assert!(
+            check("page.html", PNG)
+                .unwrap_err()
+                .contains("really a PNG")
+        );
     }
 
     #[test]

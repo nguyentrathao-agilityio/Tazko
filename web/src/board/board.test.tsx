@@ -63,6 +63,9 @@ beforeEach(() => {
       const method = init.method ?? 'GET'
       calls.push({ url, method, body: init.body ? JSON.parse(String(init.body)) : undefined })
       if (url === '/api/v1/me') return json(me)
+      if (url === '/api/v1/c/acme/boards/7/inbound' && method === 'GET') return json({ hooks: [], defaults: { title: '/title', description: '/description', labels: '/labels', due: '/due', external_id: '/id' }, presets: [{ id: 'tool', name: 'A tool' }] })
+      if (url === '/api/v1/c/acme/boards/7/inbound') return json({ id: 3, url: 'https://tazko.example/api/v1/in/acme/' + 'a'.repeat(64) }, 201)
+      if (url === '/api/v1/c/acme/undo') return json({ kind: 'move', card: 21, board: 7, title: 'Write copy' })
       if (method !== 'GET') return method === 'POST' ? json({ id: 9 }, 201) : new Response(null, { status: 204 })
       if (url === '/api/v1/c/acme/boards/7') return json(board())
       if (url === '/api/v1/c/acme/boards/7/activity')
@@ -180,6 +183,42 @@ describe('board', () => {
     expect(calls.find((c) => c.url.endsWith('/cards/21/move'))?.body).toEqual({ list_id: 12, after: null })
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
     await waitFor(() => expect(calls.filter((c) => c.url.endsWith('/cards/21/move')).at(-1)?.body).toEqual({ list_id: 11, after: null }))
+  })
+
+  it('undoes the last change with Ctrl+Z but not while typing', async () => {
+    open('/c/acme/b/7')
+    await screen.findByRole('region', { name: 'Doing' })
+    fireEvent.keyDown(window, { key: 'z', code: 'KeyZ', ctrlKey: true })
+    expect(await screen.findByText('Undid the last change to Write copy')).toBeTruthy()
+    expect(calls.find((c) => c.url === '/api/v1/c/acme/undo')?.body).toEqual({ board: 7 })
+    const doing = screen.getByRole('region', { name: 'Doing' })
+    fireEvent.click(within(doing).getByRole('button', { name: 'Add a card' }))
+    fireEvent.keyDown(within(doing).getByLabelText('Card title'), { key: 'z', code: 'KeyZ', metaKey: true })
+    expect(calls.filter((c) => c.url === '/api/v1/c/acme/undo')).toHaveLength(1)
+  })
+
+  it('adds an incoming webhook and shows its secret address once', async () => {
+    open('/c/acme/b/7')
+    fireEvent.click(await screen.findByRole('button', { name: 'Board menu' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Incoming webhooks' }))
+    expect(await screen.findByText('No incoming webhooks yet.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Add an incoming webhook' }))
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Alerts' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    await waitFor(() => expect(calls.find((c) => c.url === '/api/v1/c/acme/boards/7/inbound' && c.method === 'POST')?.body).toEqual({ name: 'Alerts', list_id: 11, mapping: { title: '/title', description: '/description', labels: '/labels', due: '/due', external_id: '/id' } }))
+    expect((await screen.findByLabelText('Webhook address')).textContent).toContain('/api/v1/in/acme/')
+  })
+
+  it('adds a preset incoming webhook without a field mapping', async () => {
+    open('/c/acme/b/7')
+    fireEvent.click(await screen.findByRole('button', { name: 'Board menu' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Incoming webhooks' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Add an incoming webhook' }))
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Tool' } })
+    fireEvent.change(screen.getByLabelText('Sent by'), { target: { value: 'tool' } })
+    expect(screen.getByText('Field mapping').closest('details')?.hidden).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    await waitFor(() => expect(calls.find((c) => c.url === '/api/v1/c/acme/boards/7/inbound' && c.method === 'POST')?.body).toEqual({ name: 'Tool', list_id: 11, mapping: { preset: 'tool' } }))
   })
 
   it('has a select mode for touch screens and clears it with Escape', async () => {

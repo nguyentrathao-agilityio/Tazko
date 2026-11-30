@@ -1,6 +1,27 @@
 use rusqlite::{Connection, params};
 use serde_json::Value;
 
+pub async fn record_later(
+    state: &crate::state::AppState,
+    by: i64,
+    org: i64,
+    action: &'static str,
+    name: String,
+    details: serde_json::Value,
+) {
+    let wrote = state
+        .dbs
+        .control()
+        .write(move |c| {
+            record(c, Some(by), action, Some(org), &name, details)?;
+            Ok(())
+        })
+        .await;
+    if let Err(e) = wrote {
+        eprintln!("tazko: cannot write the audit entry {action}: {e}");
+    }
+}
+
 pub fn record(
     c: &Connection,
     actor: Option<i64>,
@@ -22,7 +43,13 @@ pub fn kind(action: &str) -> &'static str {
         a if a.starts_with("company_") => "company",
         a if a.starts_with("project_") || a == "board_imported" => "projects",
         a if a.starts_with("invite_") => "invites",
-        a if a.starts_with("api_token_") || a.starts_with("webhook_") => "integrations",
+        a if a.starts_with("api_token_")
+            || a.starts_with("webhook_")
+            || a.starts_with("inbound_")
+            || a.starts_with("git_connection_") =>
+        {
+            "integrations"
+        }
         a if a.starts_with("template_") => "templates",
         _ => "people",
     }
@@ -62,6 +89,12 @@ pub fn actions_of(kind: &str) -> Option<&'static [&'static str]> {
             "api_token_created",
             "api_token_revoked",
             "webhook_secret_rotated",
+            "inbound_hook_created",
+            "git_connection_added",
+            "git_connection_removed",
+            "git_connection_events_secret",
+            "inbound_hook_rotated",
+            "inbound_hook_revoked",
         ]),
         "templates" => Some(&[
             "template_offered",

@@ -437,6 +437,31 @@ async fn the_command_line_signs_in_through_the_browser_and_makes_a_card() {
     let view = format!("{board}/{card}");
     let (ok, out, err) = tazko(dir.path(), &host, &["card", "view", &view]);
     assert!(ok && out.contains("Fix footer links"), "{out}{err}");
+    let page = dir.path().join("report.html");
+    std::fs::write(&page, "<!doctype html><p>Weekly report</p>").unwrap();
+    let (ok, out, err) = tazko(
+        dir.path(),
+        &host,
+        &["card", "attach", &view, page.to_str().unwrap()],
+    );
+    assert!(ok, "{out}{err}");
+    assert!(out.contains("Attached report.html"), "{out}");
+    let (ok, out, err) = tazko(
+        dir.path(),
+        &host,
+        &[
+            "api",
+            "GET",
+            &format!(
+                "{}/boards/{board}/cards/{card}",
+                C.trim_start_matches("/api/v1")
+            ),
+            "--jq",
+            ".attachments[0].type",
+        ],
+    );
+    assert!(ok, "{err}");
+    assert!(out.contains("text/html"), "{out}");
     let (ok, out, err) = tazko(
         dir.path(),
         &host,

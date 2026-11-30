@@ -206,6 +206,41 @@ pub static TENANT: Migrations = Migrations {
             name: "0025_media_types.sql",
             sql: include_str!("../../migrations/tenant/0025_media_types.sql"),
         },
+        Migration {
+            version: 26,
+            name: "0026_card_numbers.sql",
+            sql: include_str!("../../migrations/tenant/0026_card_numbers.sql"),
+        },
+        Migration {
+            version: 27,
+            name: "0027_undo.sql",
+            sql: include_str!("../../migrations/tenant/0027_undo.sql"),
+        },
+        Migration {
+            version: 28,
+            name: "0028_inbound_hooks.sql",
+            sql: include_str!("../../migrations/tenant/0028_inbound_hooks.sql"),
+        },
+        Migration {
+            version: 29,
+            name: "0029_webhook_digest.sql",
+            sql: include_str!("../../migrations/tenant/0029_webhook_digest.sql"),
+        },
+        Migration {
+            version: 30,
+            name: "0030_git_connections.sql",
+            sql: include_str!("../../migrations/tenant/0030_git_connections.sql"),
+        },
+        Migration {
+            version: 31,
+            name: "0031_git_events.sql",
+            sql: include_str!("../../migrations/tenant/0031_git_events.sql"),
+        },
+        Migration {
+            version: 32,
+            name: "0032_webhook_format.sql",
+            sql: include_str!("../../migrations/tenant/0032_webhook_format.sql"),
+        },
     ],
 };
 

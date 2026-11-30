@@ -6,7 +6,7 @@ import { Toaster } from '@/ui/Toaster'
 type Call = { url: string; method: string; body?: unknown }
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 let calls: Call[] = []
-const EVENTS = ['card.created', 'card.updated', 'card.moved', 'card.completed', 'card.archived', 'comment.created', 'member.added', 'board.created']
+const EVENTS = ['card.created', 'card.updated', 'card.moved', 'card.completed', 'card.archived', 'comment.created', 'member.added', 'board.created', 'board.digest']
 const me = () => ({ id: 1, email: 'mai@example.com', name: 'Mai Tran', is_super_admin: false, csrf_token: 'c'.repeat(64), companies: [{ slug: 'acme', name: 'Acme Studio', role: 'owner' }] })
 const hooks = [
   { id: 1, url: 'https://hooks.example.com/tazko', events: ['card.created', 'card.moved'], projects: null, project_names: null, active: true, created_at: 1_700_000_000, by: 'Mai Tran', last: { status: 'delivered', code: 200, at: 1_700_000_100 } },
@@ -93,7 +93,7 @@ describe('webhooks', () => {
     fireEvent.click(within(form).getByRole('button', { name: 'Add webhook' }))
     const made = await screen.findByRole('dialog', { name: 'Webhook added' })
     expect(within(made).getByText('whsec_abc123')).toBeTruthy()
-    expect(calls.find((c) => c.method === 'POST' && c.url === '/api/v1/c/acme/webhooks')?.body).toEqual({ url: 'https://example.com/in', events: ['comment.created'], projects: [4] })
+    expect(calls.find((c) => c.method === 'POST' && c.url === '/api/v1/c/acme/webhooks')?.body).toEqual({ url: 'https://example.com/in', events: ['comment.created'], projects: [4], format: 'json' })
   })
 
   it('explains why another owner cannot replace a secret', async () => {

@@ -308,6 +308,10 @@ pub const CSRF_EXEMPT: [&str; 3] = [
     "/api/v1/cli/token",
 ];
 
+pub fn csrf_exempt(path: &str) -> bool {
+    CSRF_EXEMPT.contains(&path) || path.starts_with("/api/v1/in/")
+}
+
 pub async fn require_csrf(
     State(state): State<AppState>,
     mut req: axum::extract::Request,
@@ -318,10 +322,7 @@ pub async fn require_csrf(
         axum::http::Method::GET | axum::http::Method::HEAD | axum::http::Method::OPTIONS
     );
     let headers = req.headers();
-    if safe
-        || crate::api::tokens::bearer(headers).is_some()
-        || CSRF_EXEMPT.contains(&req.uri().path())
-    {
+    if safe || crate::api::tokens::bearer(headers).is_some() || csrf_exempt(req.uri().path()) {
         return next.run(req).await;
     }
 

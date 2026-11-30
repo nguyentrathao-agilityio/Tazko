@@ -67,6 +67,19 @@ pub fn open_list(c: &Connection, board: i64, list: i64) -> rusqlite::Result<bool
     )
 }
 
+pub fn open_list_or_first(c: &Connection, board: i64, list: i64) -> rusqlite::Result<Option<i64>> {
+    if open_list(c, board, list)? {
+        return Ok(Some(list));
+    }
+
+    c.query_row(
+        "SELECT id FROM lists WHERE board_id = ?1 AND archived_at IS NULL ORDER BY position LIMIT 1",
+        [board],
+        |r| r.get(0),
+    )
+    .optional()
+}
+
 pub struct CardRow {
     pub list: i64,
     pub title: String,
@@ -156,7 +169,7 @@ pub fn summaries(c: &Connection, board: i64) -> rusqlite::Result<HashMap<i64, Ve
                 (SELECT count(*) FROM comments m WHERE m.card_id = k.id),
                 (SELECT count(*) FROM checklist_items i JOIN checklists x ON x.id = i.checklist_id WHERE x.card_id = k.id),
                 (SELECT count(*) FROM checklist_items i JOIN checklists x ON x.id = i.checklist_id WHERE x.card_id = k.id AND i.done = 1),
-                (SELECT count(*) FROM attachments a WHERE a.card_id = k.id), k.cover_attachment, k.is_template, k.updated_at, k.recurrence
+                (SELECT count(*) FROM attachments a WHERE a.card_id = k.id), k.cover_attachment, k.is_template, k.updated_at, k.recurrence, k.number
          FROM cards k WHERE k.board_id = ?1 AND k.archived_at IS NULL ORDER BY k.list_id, k.position",
     )?;
     let mut out: HashMap<i64, Vec<Value>> = HashMap::new();
@@ -182,6 +195,7 @@ pub fn summaries(c: &Connection, board: i64) -> rusqlite::Result<HashMap<i64, Ve
                 "is_template": r.get::<_, bool>(14)?,
                 "updated_at": r.get::<_, i64>(15)?,
                 "recurrence": r.get::<_, Option<String>>(16)?,
+                "number": r.get::<_, Option<i64>>(17)?,
             }),
         ))
     })?;
@@ -506,6 +520,15 @@ async fn move_card(
                 At::card(pid, id, card),
                 json!({ "from_list": old.list, "to_list": body.list_id, "after": body.after }),
             )?;
+            crate::undo::remember(
+                &tx,
+                by,
+                id,
+                card,
+                "move",
+                json!({ "list": old.list, "position": old.position }),
+                json!({ "list": body.list_id, "position": pos }),
+            )?;
             tx.commit()?;
             Ok(Ok(pos))
         })
@@ -536,20 +559,8 @@ async fn set_archived(
                     params![card, now()],
                 )?;
             } else {
-                let list = if open_list(&tx, id, row.list)? {
-                    row.list
-                } else {
-                    let first: Option<i64> = tx
-                        .query_row(
-                            "SELECT id FROM lists WHERE board_id = ?1 AND archived_at IS NULL ORDER BY position LIMIT 1",
-                            [id],
-                            |r| r.get(0),
-                        )
-                        .optional()?;
-                    match first {
-                        Some(l) => l,
-                        None => return Ok(Err(bad("add a list before restoring cards"))),
-                    }
+                let Some(list) = open_list_or_first(&tx, id, row.list)? else {
+                    return Ok(Err(bad("add a list before restoring cards")));
                 };
                 let pos = end_of_list(&tx, list)?;
                 tx.execute(
@@ -559,6 +570,15 @@ async fn set_archived(
             }
             let kind = if archive { "card_archived" } else { "card_restored" };
             events::record(&tx, by, kind, At::card(pid, id, card), json!({ "title": row.title }))?;
+            crate::undo::remember(
+                &tx,
+                by,
+                id,
+                card,
+                "archive",
+                json!({ "archived": !archive, "list": row.list, "position": row.position }),
+                json!({ "archived": archive }),
+            )?;
             tx.commit()?;
             Ok(Ok(()))
         })

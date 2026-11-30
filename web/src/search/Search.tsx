@@ -9,7 +9,7 @@ import { background } from '@/projects/look'
 import { ESCAPE, ENTER, ARROW_UP, ARROW_DOWN } from '@/keys/keyNames'
 import { boardApiOf, boardRoute, cardRoute, companyApi } from '@/paths'
 
-type Hit = { id: number; title: string; board: { id: number; name: string; background: string }; list: string; due_at: number | null; archived: boolean; project: string }
+type Hit = { id: number; title: string; board: { id: number; name: string; background: string }; list: string; due_at: number | null; archived: boolean; project: string; number?: number | null }
 type BoardHit = { id: number; name: string; background: string; project: string }
 type Result = { boards: BoardHit[]; cards: Hit[]; total: number }
 
@@ -64,7 +64,7 @@ function SearchDialog({ company, go, onClose }: { company: Company; go: Go; onCl
       key: `c${c.id}`,
       to: cardRoute(company.slug, c.board.id, c.id),
       title: c.title,
-      sub: [c.board.name, c.archived ? t('search.archived') : c.list, c.due_at ? t('search.due', { date: shortDate(c.due_at) }) : ''].filter(Boolean).join(' · '),
+      sub: [c.number != null ? `#${c.number}` : '', c.board.name, c.archived ? t('search.archived') : c.list, c.due_at ? t('search.due', { date: shortDate(c.due_at) }) : ''].filter(Boolean).join(' · '),
       bg: boardBackground(c.board.background, c.board.id),
     })),
   ]
@@ -142,7 +142,7 @@ function SearchDialog({ company, go, onClose }: { company: Company; go: Go; onCl
           )}
         </div>
         <p className="hint">
-          {t('search.try')} <span className="kbd">@Mai</span> {t('search.member')}, <span className="kbd">#Bug</span> {t('search.label')}, <span className="kbd">is:overdue</span>,{' '}
+          {t('search.try')} <span className="kbd">@Mai</span> {t('search.member')}, <span className="kbd">#Bug</span> {t('search.label')}, <span className="kbd">#12</span> {t('search.number')}, <span className="kbd">is:overdue</span>,{' '}
           <span className="kbd">has:attachments</span>, <span className="kbd">is:archived</span>, <span className="kbd">is:stale</span>
         </p>
       </div>

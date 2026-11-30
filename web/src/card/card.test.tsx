@@ -49,6 +49,7 @@ const board = () => ({
 
 const card = () => ({
   id: 21,
+  number: 142,
   title: 'Write copy',
   description: '<p><b>Goal</b> ship it</p>',
   start_at: null,
@@ -93,6 +94,7 @@ beforeEach(() => {
       if (method !== 'GET') return method === 'POST' ? json({ id: 99 }, 201) : new Response(null, { status: 204 })
       if (url === '/api/v1/c/acme/boards/7') return json(board())
       if (url === '/api/v1/c/acme/boards/7/cards/21') return json(card())
+      if (url === '/api/v1/c/acme/cards/number/142') return json({ board: 7, card: 21 })
       return json({ error: 'not found' }, 404)
     }),
   )
@@ -114,6 +116,18 @@ function open(path: string) {
 }
 
 describe('card dialog', () => {
+  it('opens a card from its number link and shows the number in the card', async () => {
+    open('/c/acme/n/142')
+    const dialog = await screen.findByRole('dialog', { name: 'Card' })
+    expect(window.location.pathname).toBe('/c/acme/b/7/c/21')
+    expect(await within(dialog).findByRole('button', { name: '#142' })).toBeTruthy()
+  })
+
+  it('says when no card has that number', async () => {
+    open('/c/acme/n/999')
+    expect(await screen.findByText('No card #999')).toBeTruthy()
+  })
+
   it('shows an item\'s assignee and due date only when set, and sets them from its menu', async () => {
     open('/c/acme/b/7/c/21')
     const dialog = await screen.findByRole('dialog', { name: 'Card' })
@@ -201,6 +215,21 @@ describe('card dialog', () => {
     expect(within(files).queryByRole('button', { name: 'Add' })).toBeNull()
     expect(within(files).queryByRole('button', { name: /Delete attachment/ })).toBeNull()
     expect(within(files).getByRole('link', { name: 'hero.png' }).getAttribute('href')).toBe('/api/v1/c/acme/boards/7/attachments/74')
+  })
+
+  it('previews an attached web page only inside a sandboxed frame', async () => {
+    media = [{ id: 76, kind: 'file', name: 'report.html', size: 2000, url: null, image: false, type: 'text/html; charset=utf-8', created_at: 1_700_000_005 }]
+    role = 'observer'
+    open('/c/acme/b/7/c/21')
+    const dialog = await screen.findByRole('dialog', { name: 'Card' })
+    const files = await within(dialog).findByRole('region', { name: 'Attachments' })
+    fireEvent.click(within(files).getByRole('button', { name: 'Preview' }))
+    const preview = await screen.findByRole('dialog', { name: 'Preview of report.html' })
+    const frame = preview.querySelector('iframe')!
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts')
+    expect(frame.getAttribute('src')).toBe('/api/v1/c/acme/boards/7/attachments/76/preview')
+    expect(within(files).getByRole('link', { name: 'report.html' }).getAttribute('href')).toBe('/api/v1/c/acme/boards/7/attachments/76?download=1')
+    media = []
   })
 
   it('plays attached videos in the card and allows larger videos', async () => {

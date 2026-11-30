@@ -221,11 +221,7 @@ fn time_to_send(p: &Person, now: i64) -> bool {
         Frequency::Never => false,
         Frequency::Instant => p.last_sent <= now - INSTANT_GAP,
         Frequency::Hourly => p.last_sent <= now - HOURLY_GAP,
-        Frequency::Daily => {
-            let today = now - now.rem_euclid(86_400) + p.prefs.daily_hour * 3600;
-            let slot = if now >= today { today } else { today - 86_400 };
-            p.last_sent < slot
-        }
+        Frequency::Daily => p.last_sent < crate::session::last_daily_slot(now, p.prefs.daily_hour),
     }
 }
 

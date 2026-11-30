@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { api } from '@/http'
 import { t } from '@/i18n'
+import { cardNumberRoute } from '@/paths'
+import { ChangePreviews } from '@/integrations/ChangePreviews'
 import { appendAfter } from '@/board/order'
 import { anchorOf, type Anchor } from '@/ui/anchor'
 import { Icon } from '@/ui/Icon'
@@ -67,6 +69,13 @@ export function CardDialog({
   const summary = board.lists.flatMap((l) => l.cards).find((c) => c.id === cardId)
   const vote = useVote(run)
   const toast = useToast()
+  const copyNumberLink = (number: number) => {
+    const url = `${window.location.origin}${cardNumberRoute(link.split('/')[2], number)}`
+    void navigator.clipboard?.writeText(url).then(
+      () => toast(t('cardNumber.copied', { number })),
+      () => toast(url),
+    )
+  }
   const [pop, setPop] = useState<Pop>(null)
   const [editingTitle, setEditingTitle] = useState(false)
   const [editingDesc, setEditingDesc] = useState(false)
@@ -181,6 +190,14 @@ export function CardDialog({
               </h2>
             </div>
             <p className="inl">
+              {card.number != null && (
+                <>
+                  <button type="button" className="lnk cnum" title={t('cardNumber.copy')} onClick={() => copyNumberLink(card.number as number)}>
+                    #{card.number}
+                  </button>{' '}
+                  ·{' '}
+                </>
+              )}
               {t('card.inList')}{' '}
               <button type="button" className="lnk" onClick={edit ? open('move') : undefined} disabled={!edit}>
                 {card.list.title}
@@ -312,6 +329,7 @@ export function CardDialog({
               ) : (
                 <div className="desc empty">{t('boardMenu.noDescription')}</div>
               )}
+              {!editingDesc && <ChangePreviews cardPath={path} description={card.description ?? ""} />}
             </section>
             <FieldsSection defs={board.fields ?? []} values={card.fields ?? {}} edit={edit} path={path} run={run} />
             {card.checklists.map((k, i) => (

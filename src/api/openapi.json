@@ -368,9 +368,16 @@
         "card.archived",
         "comment.created",
         "member.added",
-        "board.created"
+        "board.created",
+        "board.digest"
        ]
       }
+     },
+     "digest_hour": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 23,
+      "description": "UTC hour for the daily board.digest (default 1)"
      },
      "projects": {
       "type": "array",
@@ -833,6 +840,33 @@
       }
      }
     }
+   }
+  },
+  "/api/v1/c/{company}/cards/number/{number}": {
+   "get": {
+    "summary": "Find a card by its number",
+    "tags": [
+     "Cards"
+    ],
+    "x-scope": "read",
+    "responses": {
+     "200": {
+      "description": "OK"
+     },
+     "401": {
+      "description": "Sign in or send a valid token"
+     },
+     "403": {
+      "description": "Not allowed for this person or token"
+     },
+     "404": {
+      "description": "Not found or not visible"
+     },
+     "429": {
+      "description": "Rate limit for this token reached"
+     }
+    },
+    "description": "Returns the card id and its board id when the card is on a board you can see. Numbers are unique within a company and never reused."
    }
   },
   "/api/v1/c/{company}/boards/{board}/cards/{card}/move": {
