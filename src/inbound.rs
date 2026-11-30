@@ -580,21 +580,17 @@ async fn receive(
     let Some(hook) = hook else {
         return Ok(missing());
     };
-    let wait = state
-        .rate
-        .hit_up_to(&format!("inbound:{company}:{}", hook.id), now(), PER_MINUTE)
-        .err();
-    let parsed = match wait {
-        Some(_) => Err((
-            StatusCode::TOO_MANY_REQUESTS,
-            "too many requests for this webhook".to_string(),
-        )),
-        None => serde_json::from_slice::<Value>(&body)
-            .map_err(|_| (StatusCode::BAD_REQUEST, "the body is not JSON".to_string()))
-            .and_then(|v| {
-                read(&v, &hook.mapping).map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e))
-            }),
-    };
+    if let Err(wait) =
+        state
+            .rate
+            .hit_up_to(&format!("inbound:{company}:{}", hook.id), now(), PER_MINUTE)
+    {
+        return Ok(slow_down(wait));
+    }
+
+    let parsed = serde_json::from_slice::<Value>(&body)
+        .map_err(|_| (StatusCode::BAD_REQUEST, "the body is not JSON".to_string()))
+        .and_then(|v| read(&v, &hook.mapping).map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e)));
     let result = db
         .write(move |c| {
             let tx = c.transaction()?;
@@ -624,7 +620,6 @@ async fn receive(
             Json(json!({ "card": done.card, "created": done.status == StatusCode::CREATED, "note": done.note })),
         )
             .into_response(),
-        Err(_) if wait.is_some() => slow_down(wait.unwrap_or(60)),
         Err((status, note)) => refused(status, &note),
     })
 }
