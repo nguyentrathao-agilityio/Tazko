@@ -73,10 +73,11 @@ export function WebhookList({ path, projects }: { path: string; projects: Projec
     void creating
       .run(async () => {
         const digest_hour = f.has('digest') ? localHourInUtc(Number(f.get('digest'))) : undefined
-        const r = await api<{ id: number; secret: string }>('POST', path, { url, events, projects: pick ? [Number(pick)] : undefined, digest_hour, format: String(f.get('format') ?? 'json') })
+        const format = String(f.get('format') ?? 'json')
+        const r = await api<{ id: number; secret: string }>('POST', path, { url, events, projects: pick ? [Number(pick)] : undefined, digest_hour, format })
         close()
         setOpen(r.id)
-        setSecret(r.secret)
+        if (format === 'json') setSecret(r.secret)
       })
       .finally(() => setBusy(false))
   }

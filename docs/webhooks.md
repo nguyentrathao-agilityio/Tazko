@@ -67,7 +67,9 @@ A webhook can post to a Slack channel instead of sending JSON: choose **Send as 
 
 - The same events, project choice, retries, deliveries log and pause apply. Each event becomes one short message, for example "*Mai* moved *Ship the beta* from To do to Doing on Sprint 12", with a link to the card; comments are quoted (up to 300 characters).
 - `board.digest` becomes a daily summary per board: overdue, due in the next 24 hours, completed and new cards, five of each with a link and "…and N more".
-- Text from cards is escaped, and link previews are turned off (`unfurl_links: false`).
+- Text from cards and names is escaped: `<`, `>` and `&` are encoded (so no `<!channel>`, mentions or hidden links), and formatting characters, `@`, `:` and `.` get an invisible space so they cannot bold text, mention people or turn names into links. People without a name are shown by the part of their email before `@`, never the full address. Link previews and name linking are off.
+- Messages to one channel go out one at a time, oldest first (one every few seconds), so they arrive in order and stay under the channel's rate limit.
+- The Slack address works like a password: the webhook list shows only its start (`https://hooks.slack.com/services/T…/…`). No signing secret is shown or sent for this format.
 - **Send test event** posts "Test message from Tazko" to the channel.
 - Not included yet: link previews of Tazko addresses posted in Slack, a `/tazko` command and buttons in messages.
 
