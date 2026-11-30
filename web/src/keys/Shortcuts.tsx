@@ -21,6 +21,8 @@ const keys: [string, MessageKey][] = [
   ['T', 'keys.labels'],
   ['M', 'keys.move'],
   ['X', 'keys.archive'],
+  ['S', 'keys.select'],
+  ['Ctrl Z', 'keys.undo'],
   ['1–8', 'keys.label'],
   ['G', 'keys.drag'],
   ['J K H L', 'keys.cardOpen'],

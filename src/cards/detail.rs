@@ -369,6 +369,8 @@ async fn update(
 
             let was_done: bool =
                 tx.query_row("SELECT done FROM cards WHERE id = ?1", [card], |r| r.get(0))?;
+            let columns: Vec<&str> = sets.iter().map(|(col, _)| *col).collect();
+            let before = crate::undo::column_values(&tx, card, &columns)?;
             for (col, v) in &sets {
                 tx.execute(
                     &format!("UPDATE cards SET {col} = ?2, updated_at = ?3 WHERE id = ?1"),
@@ -411,7 +413,10 @@ async fn update(
                     }
                     events::record(&tx, by, "card_repeated", at, r.clone())?
                 }
-                None => events::record(&tx, by, kind, at, Value::Object(changed))?,
+                None => {
+                    crate::undo::remember(&tx, by, id, card, "fields", before)?;
+                    events::record(&tx, by, kind, at, Value::Object(changed))?
+                }
             };
             tx.commit()?;
             Ok(Ok(repeated))
@@ -546,6 +551,7 @@ async fn set_label(
                 )?
             };
             if n > 0 {
+                crate::undo::remember(&tx, by, id, card, "label", json!({ "id": label, "on": !body.on }))?;
                 let kind = if body.on { "label_added" } else { "label_removed" };
                 events::record(&tx, by, kind, At::card(pid, id, card), json!({ "label": label }))?;
             }
@@ -591,6 +597,7 @@ async fn set_member(
                 )?
             };
             if n > 0 {
+                crate::undo::remember(&tx, by, id, card, "member", json!({ "id": user, "on": !body.on }))?;
                 let kind = if body.on { "member_assigned" } else { "member_unassigned" };
                 events::record(&tx, by, kind, At::card(pid, id, card), json!({ "user": user }))?;
                 if body.on {

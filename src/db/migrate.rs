@@ -211,6 +211,11 @@ pub static TENANT: Migrations = Migrations {
             name: "0026_card_numbers.sql",
             sql: include_str!("../../migrations/tenant/0026_card_numbers.sql"),
         },
+        Migration {
+            version: 27,
+            name: "0027_undo.sql",
+            sql: include_str!("../../migrations/tenant/0027_undo.sql"),
+        },
     ],
 };
 

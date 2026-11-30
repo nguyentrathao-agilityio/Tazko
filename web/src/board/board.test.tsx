@@ -63,6 +63,7 @@ beforeEach(() => {
       const method = init.method ?? 'GET'
       calls.push({ url, method, body: init.body ? JSON.parse(String(init.body)) : undefined })
       if (url === '/api/v1/me') return json(me)
+      if (url === '/api/v1/c/acme/undo') return json({ kind: 'move', card: 21, board: 7, title: 'Write copy' })
       if (method !== 'GET') return method === 'POST' ? json({ id: 9 }, 201) : new Response(null, { status: 204 })
       if (url === '/api/v1/c/acme/boards/7') return json(board())
       if (url === '/api/v1/c/acme/boards/7/activity')
@@ -180,6 +181,18 @@ describe('board', () => {
     expect(calls.find((c) => c.url.endsWith('/cards/21/move'))?.body).toEqual({ list_id: 12, after: null })
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
     await waitFor(() => expect(calls.filter((c) => c.url.endsWith('/cards/21/move')).at(-1)?.body).toEqual({ list_id: 11, after: null }))
+  })
+
+  it('undoes the last change with Ctrl+Z but not while typing', async () => {
+    open('/c/acme/b/7')
+    await screen.findByRole('region', { name: 'Doing' })
+    fireEvent.keyDown(window, { key: 'z', ctrlKey: true })
+    expect(await screen.findByText('Undid the last change to Write copy')).toBeTruthy()
+    expect(calls.filter((c) => c.url === '/api/v1/c/acme/undo')).toHaveLength(1)
+    const doing = screen.getByRole('region', { name: 'Doing' })
+    fireEvent.click(within(doing).getByRole('button', { name: 'Add a card' }))
+    fireEvent.keyDown(within(doing).getByLabelText('Card title'), { key: 'z', metaKey: true })
+    expect(calls.filter((c) => c.url === '/api/v1/c/acme/undo')).toHaveLength(1)
   })
 
   it('has a select mode for touch screens and clears it with Escape', async () => {

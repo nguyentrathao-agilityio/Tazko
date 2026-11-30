@@ -507,6 +507,14 @@ async fn move_card(
                 At::card(pid, id, card),
                 json!({ "from_list": old.list, "to_list": body.list_id, "after": body.after }),
             )?;
+            crate::undo::remember(
+                &tx,
+                by,
+                id,
+                card,
+                "move",
+                json!({ "list": old.list, "position": old.position }),
+            )?;
             tx.commit()?;
             Ok(Ok(pos))
         })
@@ -560,6 +568,14 @@ async fn set_archived(
             }
             let kind = if archive { "card_archived" } else { "card_restored" };
             events::record(&tx, by, kind, At::card(pid, id, card), json!({ "title": row.title }))?;
+            crate::undo::remember(
+                &tx,
+                by,
+                id,
+                card,
+                "archive",
+                json!({ "archived": !archive, "list": row.list, "position": row.position }),
+            )?;
             tx.commit()?;
             Ok(Ok(()))
         })
