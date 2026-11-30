@@ -612,3 +612,97 @@ async fn quick_add_sets_labels_people_and_due_date_in_one_step() {
         "{kinds}"
     );
 }
+
+#[tokio::test]
+async fn every_card_gets_its_own_number_that_search_and_links_find() {
+    let w = world().await;
+    let ids = w.add(w.lists[0], &["First", "Second"]).await;
+    let mut found = vec![];
+    for id in &ids {
+        let path = format!("{}/cards/{id}", w.base());
+        found.push(
+            req(&w.app, &w.member, Method::GET, &path, None).await.1["number"]
+                .as_i64()
+                .unwrap(),
+        );
+    }
+    let (a, b) = (found[0], found[1]);
+    assert_eq!(b, a + 1);
+
+    let (s, v) = req(
+        &w.app,
+        &w.member,
+        Method::POST,
+        &format!("{}/cards/{}/copy", w.base(), ids[1]),
+        Some(json!({ "title": "Second again", "list_id": w.lists[0] })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let (_, board) = req(&w.app, &w.member, Method::GET, &w.base(), None).await;
+    let numbers: Vec<i64> = board["lists"][0]["cards"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["number"].as_i64().unwrap())
+        .collect();
+    assert_eq!(numbers.len(), 3);
+    assert!(
+        numbers.contains(&(b + 1)),
+        "a copy gets the next number: {numbers:?}"
+    );
+
+    let (_, found) = req(
+        &w.app,
+        &w.member,
+        Method::GET,
+        &format!("{C}/search?q=%23{b}"),
+        None,
+    )
+    .await;
+    assert_eq!(found["cards"][0]["id"], ids[1], "{found}");
+    assert_eq!(found["cards"][0]["number"], b);
+
+    let (s, hit) = req(
+        &w.app,
+        &w.member,
+        Method::GET,
+        &format!("{C}/cards/number/{a}"),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(hit, json!({ "card": ids[0], "board": w.board }));
+
+    let stranger = person(&w.app, "outside@a.example").await;
+    let org: i64 = w
+        .app
+        .sql(|c| {
+            c.query_row("SELECT id FROM orgs WHERE slug = 'company-a'", [], |r| {
+                r.get(0)
+            })
+        })
+        .await;
+    w.app.member(org, stranger.id, "member").await;
+    let (s, _) = req(
+        &w.app,
+        &stranger,
+        Method::GET,
+        &format!("{C}/cards/number/{a}"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        s,
+        StatusCode::NOT_FOUND,
+        "people outside the project cannot find it"
+    );
+    let (s, _) = req(
+        &w.app,
+        &w.member,
+        Method::GET,
+        &format!("{C}/cards/number/99999"),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}

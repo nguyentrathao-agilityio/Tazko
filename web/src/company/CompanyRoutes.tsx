@@ -1,6 +1,6 @@
 import { TemplatesPage } from '@/templates/TemplatesPage'
 import { ImportPage } from '@/import/ImportPage'
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import type { Me } from '@/api'
 import { t } from '@/i18n'
 import { EmptyState } from '@/ui/EmptyState'
@@ -17,7 +17,8 @@ import { YourProjects } from '@/projects/YourProjects'
 import { SearchHost } from '@/search/Search'
 import { SettingsPage, type SettingsTab } from '@/settings/SettingsPage'
 import { MeContext } from '@/ui/meContext'
-import { companyRoute } from '@/paths'
+import { cardNumberApi, cardRoute, companyRoute } from '@/paths'
+import { api } from '@/http'
 
 function Centered({ title, body, children }: { title: string; body: string; children?: ReactNode }) {
   return (
@@ -29,8 +30,32 @@ function Centered({ title, body, children }: { title: string; body: string; chil
   )
 }
 
+function ByNumber({ slug, number, go }: { slug: string; number: number; go: Go }) {
+  const [missing, setMissing] = useState(false)
+
+  useEffect(() => {
+    let live = true
+    api<{ board: number; card: number }>('GET', cardNumberApi(slug, number)).then(
+      (hit) => live && go(cardRoute(slug, hit.board, hit.card), true),
+      () => live && setMissing(true),
+    )
+    return () => {
+      live = false
+    }
+  }, [slug, number, go])
+
+  if (!missing) return null
+  return (
+    <Centered title={t('cardNumber.missing', { number })} body={t('cardNumber.missingBody')}>
+      <Link to={companyRoute(slug)} go={go} className="btn">
+        {t('missingCompany.back')}
+      </Link>
+    </Centered>
+  )
+}
+
 export function CompanyRoutes({ me, path, go, onSignOut, onProfile }: { me: Me; path: string; go: Go; onSignOut: () => void; onProfile: () => void }) {
-  const match = /^\/c\/([a-z0-9-]+)(?<section>\/settings|\/projects|\/p\/(?<project>\d+)(?<tab>\/members|\/settings|\/templates|\/import)?|\/b\/(?<board>\d+)(?<view>\/table|\/dashboard)?(?:\/c\/(?<card>\d+))?|\/my-cards|\/integrations|\/me(?<me>\/appearance|\/notifications|\/tokens|\/cli|\/sessions)?)?\/?$/.exec(path)
+  const match = /^\/c\/([a-z0-9-]+)(?<section>\/settings|\/projects|\/p\/(?<project>\d+)(?<tab>\/members|\/settings|\/templates|\/import)?|\/b\/(?<board>\d+)(?<view>\/table|\/dashboard)?(?:\/c\/(?<card>\d+))?|\/n\/(?<number>\d+)|\/my-cards|\/integrations|\/me(?<me>\/appearance|\/notifications|\/tokens|\/cli|\/sessions)?)?\/?$/.exec(path)
   const slug = match?.[1]
   const g = match?.groups ?? {}
   const company = me.companies.find((c) => c.slug === slug)
@@ -72,6 +97,8 @@ export function CompanyRoutes({ me, path, go, onSignOut, onProfile }: { me: Me; 
       </Centered>
     )
   }
+
+  if (g.number) return <ByNumber slug={company.slug} number={Number(g.number)} go={go} />
 
   if (g.board)
     return (

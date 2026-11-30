@@ -84,3 +84,55 @@ fn the_template_tables_are_part_of_the_company_schema() {
         );
     }
 }
+
+#[test]
+fn cards_made_before_numbering_get_numbers_in_creation_order() {
+    use tazko::db::Migrations;
+    let dir = tempfile::tempdir().unwrap();
+    let mut conn = open_connection(&dir.path().join("tazko.db")).unwrap();
+    let before = TENANT.list.len() - 1;
+    let older = Box::leak(Box::new(Migrations {
+        folder: TENANT.folder,
+        list: &TENANT.list[..before],
+    }));
+    migrate(&mut conn, older).unwrap();
+    conn.execute_batch(
+        "INSERT INTO projects (id, name) VALUES (1, 'P');
+         INSERT INTO boards (id, project_id, name) VALUES (1, 1, 'B');
+         INSERT INTO lists (id, board_id, title, position) VALUES (1, 1, 'L', 'a');
+         INSERT INTO cards (id, board_id, list_id, title, position) VALUES (7, 1, 1, 'first', 'a'), (9, 1, 1, 'second', 'b');",
+    )
+    .unwrap();
+    migrate(&mut conn, &TENANT).unwrap();
+    conn.execute(
+        "INSERT INTO cards (board_id, list_id, title, position) VALUES (1, 1, 'new', 'c')",
+        [],
+    )
+    .unwrap();
+    let numbers: Vec<(String, i64)> = conn
+        .prepare("SELECT title, number FROM cards ORDER BY id")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(
+        numbers,
+        vec![("first".into(), 1), ("second".into(), 2), ("new".into(), 3)]
+    );
+    conn.execute("DELETE FROM cards WHERE title = 'new'", [])
+        .unwrap();
+    conn.execute(
+        "INSERT INTO cards (board_id, list_id, title, position) VALUES (1, 1, 'after delete', 'd')",
+        [],
+    )
+    .unwrap();
+    let n: i64 = conn
+        .query_row(
+            "SELECT number FROM cards WHERE title = 'after delete'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(n, 4, "a number is never given out twice");
+}

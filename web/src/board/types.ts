@@ -17,6 +17,7 @@ export type BoardPerson = { id: number; name: string; email: string; role: Proje
 
 export type CardData = {
   id: number
+  number?: number | null
   title: string
   position: string
   has_description?: boolean

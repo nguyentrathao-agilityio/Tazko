@@ -2,6 +2,7 @@ use axum::Router;
 use axum::extract::{Query, State};
 use axum::response::Json;
 use axum::routing::get;
+use rusqlite::OptionalExtension;
 use rusqlite::types::Value as Sql;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -20,6 +21,7 @@ pub struct Parsed {
     pub words: Vec<String>,
     pub members: Vec<String>,
     pub labels: Vec<String>,
+    pub numbers: Vec<i64>,
     pub overdue: bool,
     pub archived: bool,
     pub open: bool,
@@ -34,6 +36,7 @@ impl Parsed {
     fn filtered(&self) -> bool {
         !self.members.is_empty()
             || !self.labels.is_empty()
+            || !self.numbers.is_empty()
             || self.overdue
             || self.archived
             || self.open
@@ -64,6 +67,15 @@ pub fn parse(q: &str) -> Parsed {
             "is:stale" => p.stale = true,
             "@me" => p.mine = true,
             t if t.starts_with('@') && t.len() > 1 => p.members.push(clean(&t[1..])),
+            t if t.len() > 1
+                && t.starts_with('#')
+                && t[1..].bytes().all(|b| b.is_ascii_digit()) =>
+            {
+                match t[1..].parse() {
+                    Ok(n) => p.numbers.push(n),
+                    Err(_) => p.unknown.push(t.to_string()),
+                }
+            }
             t if t.starts_with('#') && t.len() > 1 => p.labels.push(clean(&t[1..])),
             t if t.starts_with("is:") || t.starts_with("has:") => p.unknown.push(t.to_string()),
             t => {
@@ -101,7 +113,43 @@ pub fn like(s: &str) -> String {
 }
 
 pub fn routes() -> Router<AppState> {
-    Router::new().route(&format!("{COMPANY_PREFIX}/search"), get(search))
+    Router::new()
+        .route(&format!("{COMPANY_PREFIX}/search"), get(search))
+        .route(
+            &format!("{COMPANY_PREFIX}/cards/number/{{number}}"),
+            get(by_number),
+        )
+}
+
+async fn by_number(
+    State(state): State<AppState>,
+    company: Company,
+    axum::extract::Path(params): axum::extract::Path<std::collections::HashMap<String, String>>,
+) -> Result<Json<Value>, ApiError> {
+    let number: i64 = params
+        .get("number")
+        .and_then(|n| n.trim_start_matches('#').parse().ok())
+        .ok_or(ApiError::NotFound)?;
+    crate::projects::sync_person(&state, &company).await?;
+    let user = company.user.0.user_id;
+    let found = company
+        .db
+        .read(move |c| {
+            Ok(c.query_row(
+                &format!(
+                    "SELECT k.id, b.id FROM cards k
+                     JOIN boards b ON b.id = k.board_id
+                     JOIN projects pr ON pr.id = b.project_id
+                     JOIN project_members pm ON pm.project_id = pr.id AND pm.user_id = ?2
+                     WHERE k.number = ?1 AND pr.deleted_at IS NULL AND {VISIBLE}"
+                ),
+                rusqlite::params![number, user],
+                |r| Ok(json!({ "card": r.get::<_, i64>(0)?, "board": r.get::<_, i64>(1)? })),
+            )
+            .optional()?)
+        })
+        .await?;
+    found.map(Json).ok_or(ApiError::NotFound)
 }
 
 #[derive(Deserialize)]
@@ -136,7 +184,7 @@ async fn search(
                  WHERE pr.deleted_at IS NULL AND pr.archived_at IS NULL AND b.closed_at IS NULL AND {VISIBLE}"
             );
             let mut sql = format!(
-                "SELECT k.id, k.title, b.id, b.name, b.background, l.title, k.due_at, k.done, k.archived_at IS NOT NULL, pr.name
+                "SELECT k.id, k.title, b.id, b.name, b.background, l.title, k.due_at, k.done, k.archived_at IS NOT NULL, pr.name, k.number
                  FROM cards k {scope}"
             );
             let mut args: Vec<Sql> = vec![Sql::Integer(0), Sql::Integer(user)];
@@ -158,6 +206,13 @@ async fn search(
                     " AND EXISTS (SELECT 1 FROM card_members cm JOIN people pe ON pe.id = cm.user_id
                        WHERE cm.card_id = k.id AND (lower(pe.name) LIKE ?{n} ESCAPE '\\' OR lower(pe.email) LIKE ?{n} ESCAPE '\\'))",
                     n = args.len()
+                ));
+            }
+            if !p.numbers.is_empty() {
+                args.push(Sql::Text(serde_json::to_string(&p.numbers).unwrap_or_default()));
+                sql.push_str(&format!(
+                    " AND k.number IN (SELECT value FROM json_each(?{}))",
+                    args.len()
                 ));
             }
             if p.mine {
@@ -213,6 +268,7 @@ async fn search(
                         "done": r.get::<_, bool>(7)?,
                         "archived": r.get::<_, bool>(8)?,
                         "project": r.get::<_, String>(9)?,
+                        "number": r.get::<_, Option<i64>>(10)?,
                     }))
                 })?
                 .collect::<Result<Vec<_>, _>>()?;

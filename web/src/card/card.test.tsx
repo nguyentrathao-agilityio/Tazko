@@ -49,6 +49,7 @@ const board = () => ({
 
 const card = () => ({
   id: 21,
+  number: 142,
   title: 'Write copy',
   description: '<p><b>Goal</b> ship it</p>',
   start_at: null,
@@ -93,6 +94,7 @@ beforeEach(() => {
       if (method !== 'GET') return method === 'POST' ? json({ id: 99 }, 201) : new Response(null, { status: 204 })
       if (url === '/api/v1/c/acme/boards/7') return json(board())
       if (url === '/api/v1/c/acme/boards/7/cards/21') return json(card())
+      if (url === '/api/v1/c/acme/cards/number/142') return json({ board: 7, card: 21 })
       return json({ error: 'not found' }, 404)
     }),
   )
@@ -114,6 +116,18 @@ function open(path: string) {
 }
 
 describe('card dialog', () => {
+  it('opens a card from its number link and shows the number in the card', async () => {
+    open('/c/acme/n/142')
+    const dialog = await screen.findByRole('dialog', { name: 'Card' })
+    expect(window.location.pathname).toBe('/c/acme/b/7/c/21')
+    expect(await within(dialog).findByRole('button', { name: '#142' })).toBeTruthy()
+  })
+
+  it('says when no card has that number', async () => {
+    open('/c/acme/n/999')
+    expect(await screen.findByText('No card #999')).toBeTruthy()
+  })
+
   it('shows an item\'s assignee and due date only when set, and sets them from its menu', async () => {
     open('/c/acme/b/7/c/21')
     const dialog = await screen.findByRole('dialog', { name: 'Card' })

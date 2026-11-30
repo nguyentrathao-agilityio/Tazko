@@ -18,6 +18,7 @@ export type Attachment = { id: number; kind: 'file' | 'link'; name: string; size
 
 export type CardDetail = {
   id: number
+  number?: number | null
   title: string
   description: string
   start_at: number | null
