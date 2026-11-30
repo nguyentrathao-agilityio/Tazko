@@ -23,6 +23,7 @@ pub async fn req(
 
 pub struct World {
     pub app: TestApp,
+    pub boss: Who,
     pub owner: Who,
     pub member: Who,
     pub board: i64,
@@ -91,6 +92,7 @@ pub async fn world() -> World {
     .await;
     World {
         app,
+        boss,
         owner,
         member,
         board,

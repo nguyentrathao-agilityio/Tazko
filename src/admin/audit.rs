@@ -24,7 +24,8 @@ pub fn kind(action: &str) -> &'static str {
         a if a.starts_with("invite_") => "invites",
         a if a.starts_with("api_token_")
             || a.starts_with("webhook_")
-            || a.starts_with("inbound_") =>
+            || a.starts_with("inbound_")
+            || a.starts_with("git_connection_") =>
         {
             "integrations"
         }
@@ -68,6 +69,8 @@ pub fn actions_of(kind: &str) -> Option<&'static [&'static str]> {
             "api_token_revoked",
             "webhook_secret_rotated",
             "inbound_hook_created",
+            "git_connection_added",
+            "git_connection_removed",
             "inbound_hook_rotated",
             "inbound_hook_revoked",
         ]),

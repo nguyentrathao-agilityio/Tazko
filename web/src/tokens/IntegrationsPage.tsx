@@ -2,7 +2,8 @@ import { useState } from 'react'
 import type { Company } from '@/api'
 import { api } from '@/http'
 import { t } from '@/i18n'
-import { companyApi } from '@/paths'
+import { companyApi, gitApi } from '@/paths'
+import { GitConnections } from '@/integrations/GitConnections'
 import type { MyProject } from '@/projects/types'
 import { PageHead } from '@/ui/PageHead'
 import { EmptyState } from '@/ui/EmptyState'
@@ -17,7 +18,7 @@ import { WebhookList } from '@/webhooks/WebhookList'
 export function IntegrationsPage({ company }: { company: Company }) {
   const base = companyApi(company.slug)
   const owner = isOwner(company.role)
-  const [tab, setTab] = useState<'tokens' | 'hooks'>('tokens')
+  const [tab, setTab] = useState<'tokens' | 'hooks' | 'git'>('tokens')
   const { data, error } = useLoad(() => (owner ? api<{ projects: MyProject[] }>('GET', `${base}/my-projects`) : Promise.resolve({ projects: [] })), `${base}/my-projects`)
   const projects = (data?.projects ?? []).map((p) => ({ id: p.id, name: p.name }))
   if (!owner) return <EmptyState title={t('integrations.ownersOnly')} body={t('integrations.ownersOnlyBody')} />
@@ -34,9 +35,13 @@ export function IntegrationsPage({ company }: { company: Company }) {
         <button type="button" role="tab" aria-selected={tab === 'hooks'} className={tab === 'hooks' ? 'on' : ''} onClick={() => setTab('hooks')}>
           {t('integrations.webhooks')}
         </button>
+        <button type="button" role="tab" aria-selected={tab === 'git'} className={tab === 'git' ? 'on' : ''} onClick={() => setTab('git')}>
+          {t('integrations.git')}
+        </button>
       </div>
       <ErrorNote message={error} />
       {data && tab === 'hooks' && <WebhookList path={`${base}/webhooks`} projects={projects} />}
+      {tab === 'git' && <GitConnections path={gitApi(company.slug)} />}
       {data && tab === 'tokens' && (
         <>
           <TokenTable path={`${base}/tokens`} title={t('integrations.tokensTitle')} lead={t('integrations.tokensLead', { company: company.name })} projects={projects} />
