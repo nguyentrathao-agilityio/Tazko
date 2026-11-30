@@ -28,6 +28,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::undo::routes())
         .merge(crate::inbound::routes())
         .merge(crate::integrations::git::routes())
+        .merge(crate::integrations::git_events::routes())
         .merge(crate::settings::routes())
         .merge(crate::realtime::routes())
         .merge(crate::files::routes())

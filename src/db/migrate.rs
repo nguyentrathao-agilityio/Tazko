@@ -231,6 +231,11 @@ pub static TENANT: Migrations = Migrations {
             name: "0030_git_connections.sql",
             sql: include_str!("../../migrations/tenant/0030_git_connections.sql"),
         },
+        Migration {
+            version: 31,
+            name: "0031_git_events.sql",
+            sql: include_str!("../../migrations/tenant/0031_git_events.sql"),
+        },
     ],
 };
 

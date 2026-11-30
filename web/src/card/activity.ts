@@ -102,6 +102,8 @@ export function describe(e: ActivityEntry, ctx: Ctx): string {
       return `moved all cards from ${list(p.from_list)} to ${list(p.to_list)}`
     case 'cards_archived':
       return `archived all cards in ${list(p.list)}`
+    case 'code_linked':
+      return `linked ${p.kind === 'commit' ? 'a commit' : p.kind === 'branch' ? 'a branch' : 'a merge request'}: ${str(p.title)}`
     case 'board_created':
       return p.copied_from ? 'created this board as a copy' : 'created this board'
     case 'board_updated':
