@@ -15,6 +15,9 @@ export function CardTile({
   base,
   fields = [],
   selected = false,
+  picked = false,
+  selecting = false,
+  onPick,
   edit,
   labels,
   people,
@@ -28,6 +31,9 @@ export function CardTile({
   base?: string
   fields?: FieldDef[]
   selected?: boolean
+  picked?: boolean
+  selecting?: boolean
+  onPick?: (card: CardData, e: MouseEvent) => boolean
   edit: boolean
   labels: Label[]
   people: BoardPerson[]
@@ -51,13 +57,16 @@ export function CardTile({
     <article
       ref={setNodeRef}
       style={style}
-      className={`cd${isDragging ? ' dragging' : ''}${card.done ? ' done' : ''}${selected ? ' kf' : ''}${age ? ` age${age}` : ''}`}
+      className={`cd${isDragging ? ' dragging' : ''}${card.done ? ' done' : ''}${selected ? ' kf' : ''}${picked ? ' picked' : ''}${age ? ` age${age}` : ''}`}
       data-card={card.id}
       aria-label={card.title}
       {...attributes}
       {...listeners}
+      aria-pressed={selecting ? picked : attributes['aria-pressed']}
       tabIndex={0}
-      onClick={() => onOpen(card)}
+      onClick={(e) => {
+        if (!onPick?.(card, e)) onOpen(card)
+      }}
 
     >
       {card.cover_image && base ? (

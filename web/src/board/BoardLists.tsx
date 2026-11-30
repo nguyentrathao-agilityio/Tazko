@@ -12,7 +12,7 @@ import {
 } from '@dnd-kit/core'
 import { arrayMove, horizontalListSortingStrategy, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { useState, type ReactNode } from 'react'
+import { useState, type MouseEvent, type ReactNode } from 'react'
 import { t } from '@/i18n'
 import { CardTile } from '@/board/CardTile'
 import { Composer } from '@/board/Composer'
@@ -59,6 +59,9 @@ export function BoardLists({
   onVote,
   aging,
   selected,
+  picked = [],
+  selecting = false,
+  onPick,
   after,
 }: {
   lists: ListData[]
@@ -83,6 +86,9 @@ export function BoardLists({
   onVote?: (card: CardData) => void
   aging?: Aging
   selected?: number | null
+  picked?: number[]
+  selecting?: boolean
+  onPick?: (card: CardData, e: MouseEvent) => boolean
   after?: ReactNode
 }) {
   const [local, setLocal] = useState<{ from: ListData[]; lists: ListData[] } | null>(null)
@@ -205,7 +211,7 @@ export function BoardLists({
                 >
                   <SortableContext items={l.cards.map((c) => `c:${c.id}`)} strategy={verticalListSortingStrategy}>
                     {l.cards.map((c) => (
-                      <CardTile key={c.id} card={c} base={base} fields={fields} selected={selected === c.id} edit={edit} labels={labels} people={people} onOpen={onOpenCard} onQuickEdit={onQuickEdit} onToggleDone={onToggleDone} onVote={onVote} age={ageLevel(c, aging)} />
+                      <CardTile key={c.id} card={c} base={base} fields={fields} selected={selected === c.id} picked={picked.includes(c.id)} selecting={selecting} onPick={onPick} edit={edit} labels={labels} people={people} onOpen={onOpenCard} onQuickEdit={onQuickEdit} onToggleDone={onToggleDone} onVote={onVote} age={ageLevel(c, aging)} />
                     ))}
                   </SortableContext>
                 </ListColumn>

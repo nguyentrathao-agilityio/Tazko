@@ -17,6 +17,7 @@ import { useLoad } from '@/ui/useLoad'
 import { background } from '@/projects/look'
 import { Stack } from '@/projects/Stack'
 import { useRun } from '@/projects/useRun'
+import { BulkBar } from '@/board/BulkBar'
 import type { QuickCard } from '@/board/quickadd'
 import { Access } from '@/board/Access'
 import { BoardMenu } from '@/board/BoardMenu'
@@ -89,6 +90,8 @@ export function BoardPage({ company, id, cardId, me, go, view = 'board' }: { com
   const [adding, setAdding] = useState(false)
   const [composing, setComposing] = useState<number | null>(null)
   const [filter, setFilter] = useState<Filter>(emptyFilter)
+  const [picked, setPicked] = useState<number[]>([])
+  const [selecting, setSelecting] = useState(false)
   const aging = useMemo(() => (board ? agingOf(board) : undefined), [board])
   const labelNames = useMemo(() => new Map((board?.labels ?? []).map((l) => [l.id, l.name])), [board])
   const shownLists = useMemo(() => (board ? applyFilter(board.lists, filter, me, labelNames, aging) : []), [board, filter, me, labelNames, aging])
@@ -160,7 +163,24 @@ export function BoardPage({ company, id, cardId, me, go, view = 'board' }: { com
       setZen(false)
       return true
     },
+    pick: (c) => togglePick(c.id),
+    clearPicked: () => {
+      if (!picked.length && !selecting) return false
+      clearPicked()
+      return true
+    },
   }
+  function togglePick(card: number) {
+    setPicked((p) => (p.includes(card) ? p.filter((x) => x !== card) : [...p, card]))
+  }
+
+  function clearPicked() {
+    setPicked([])
+    setSelecting(false)
+  }
+
+  useEffect(() => clearPicked(), [view])
+
   const keys = useBoardKeys({
     lists: view === 'board' ? shownLists : [],
     edit: Boolean(board?.can.edit),
@@ -385,6 +405,12 @@ export function BoardPage({ company, id, cardId, me, go, view = 'board' }: { com
             {t('board.share')}
           </button>
         )}
+        {edit && view === 'board' && (
+          <button type="button" className="btn sm" aria-pressed={selecting} title={t('bulk.selectHint')} onClick={() => (selecting ? clearPicked() : setSelecting(true))}>
+            <Icon name="checksq" />
+            {t('bulk.select')}
+          </button>
+        )}
         <button type="button" className="btn sm" title={t('zen.toggleHint')} onClick={() => setZen(true)}>
           <Icon name="zen" />
           {t('zen.button')}
@@ -424,6 +450,9 @@ export function BoardPage({ company, id, cardId, me, go, view = 'board' }: { com
         <TableView board={board} lists={shownLists} total={lists.reduce((n, l) => n + l.cards.length, 0)} base={base} me={me} run={run} onOpen={(c) => go(cardPath(c.id))} />
       )}
       {view === 'dashboard' && <Dashboard board={board} lists={shownLists} />}
+      {view === 'board' && edit && (picked.length > 0 || selecting) && (
+        <BulkBar base={base} lists={board.lists} labels={board.labels} people={board.people} picked={picked} run={run} onClear={clearPicked} onChanged={reload} />
+      )}
       {view === 'board' && (
         <BoardLists
         lists={shownLists}
@@ -448,6 +477,17 @@ export function BoardPage({ company, id, cardId, me, go, view = 'board' }: { com
         aging={aging}
         onQuickEdit={(card, el) => setPop({ kind: 'quick', at: anchorOf(el), card })}
         selected={keys.selected}
+        picked={picked}
+        selecting={selecting}
+        onPick={
+          edit
+            ? (c, e) => {
+                if (!selecting && !e.shiftKey && !e.metaKey && !e.ctrlKey) return false
+                togglePick(c.id)
+                return true
+              }
+            : undefined
+        }
         after={
           edit &&
           (adding ? (

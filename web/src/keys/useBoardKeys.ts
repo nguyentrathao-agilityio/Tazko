@@ -17,6 +17,8 @@ export type KeyActions = {
   leaveZen: () => boolean
   vote?: (card: CardData) => void
   goToCard: (card: CardData) => void
+  pick?: (card: CardData) => void
+  clearPicked?: () => boolean
 }
 
 type Move = [number, number]
@@ -128,6 +130,11 @@ export function useBoardKeys({ lists, edit, cardOpen, zen, actions }: Opts) {
       }
 
       if (key === ESCAPE) {
+        if (s.actions.clearPicked?.()) {
+          handled()
+          return
+        }
+
         if (s.selected !== null) {
           handled()
           setSelected(null)
@@ -172,6 +179,9 @@ export function useBoardKeys({ lists, edit, cardOpen, zen, actions }: Opts) {
       } else if (lower === 'v' && s.actions.vote) {
         handled()
         s.actions.vote(card)
+      } else if (lower === 's' && s.actions.pick) {
+        handled()
+        s.actions.pick(card)
       } else if (lower === 'x') {
         handled()
         s.actions.archive(card)
