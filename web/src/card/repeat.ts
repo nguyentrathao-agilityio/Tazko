@@ -15,7 +15,7 @@ export type Repeated = { rule: Rule; from: number; to: number }
 
 export const ruleText = (rule: string): string => t(`repeat.${rule}` as MessageKey)
 
-function doneBody(done: boolean) {
+export function doneBody(done: boolean) {
   return done ? { done: true, tz_offset: tzOffset() } : { done: false }
 }
 

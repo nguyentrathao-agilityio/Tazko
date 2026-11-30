@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '@/App'
 import { Toaster } from '@/ui/Toaster'
@@ -126,6 +126,23 @@ describe('palette on a board', () => {
     vi.unstubAllGlobals()
     await saveSettings({ zen: false, zen_density: 'comfortable', zen_quiet: true }).catch(() => undefined)
     window.history.pushState(null, '', '/')
+  })
+
+  it('runs a structured command on the matching cards and offers undo', async () => {
+    openAt('/c/acme/b/7')
+    await screen.findByText('Write copy')
+    await openPalette()
+    const input = screen.getByRole('searchbox', { name: 'Command palette' })
+    fireEvent.change(input, { target: { value: 'move @mai to Done' } })
+    expect(await screen.findByText('1 cards:')).toBeTruthy()
+    expect(within(dialog()!).getByText('Audit nav')).toBeTruthy()
+    fireEvent.change(input, { target: { value: 'move @mai to Nowhere' } })
+    expect(screen.getByText('No list named “Nowhere”.')).toBeTruthy()
+    fireEvent.change(input, { target: { value: 'move @mai to Done' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(calls.find((c) => c.url.endsWith('/cards/22/move'))?.body).toEqual({ list_id: 12, after: 23 }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(calls.filter((c) => c.url.endsWith('/cards/22/move')).at(-1)?.body).toEqual({ list_id: 11, after: 21 }))
   })
 
   it('opens with Ctrl K and lists the groups with shortcuts', async () => {
