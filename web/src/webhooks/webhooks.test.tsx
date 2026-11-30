@@ -93,7 +93,7 @@ describe('webhooks', () => {
     fireEvent.click(within(form).getByRole('button', { name: 'Add webhook' }))
     const made = await screen.findByRole('dialog', { name: 'Webhook added' })
     expect(within(made).getByText('whsec_abc123')).toBeTruthy()
-    expect(calls.find((c) => c.method === 'POST' && c.url === '/api/v1/c/acme/webhooks')?.body).toEqual({ url: 'https://example.com/in', events: ['comment.created'], projects: [4] })
+    expect(calls.find((c) => c.method === 'POST' && c.url === '/api/v1/c/acme/webhooks')?.body).toEqual({ url: 'https://example.com/in', events: ['comment.created'], projects: [4], format: 'json' })
   })
 
   it('explains why another owner cannot replace a secret', async () => {

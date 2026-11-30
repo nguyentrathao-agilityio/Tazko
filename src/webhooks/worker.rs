@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use super::{guard, signature, signing_secret};
 use crate::db::{Database, DbResult};
+use crate::integrations::chat;
 use crate::session::now;
 use crate::state::AppState;
 
@@ -395,6 +396,7 @@ struct Due {
     event: String,
     payload: String,
     attempts: i64,
+    format: String,
 }
 
 struct Outcome {
@@ -447,7 +449,7 @@ pub async fn deliver_due(state: &AppState, slug: &str, db: &Database, at: i64) -
     let (due, refused) = db
         .read(move |c| {
             let mut stmt = c.prepare(
-                "SELECT d.id, w.id, w.url, w.salt, d.event, d.payload, d.attempts, w.created_by, w.projects
+                "SELECT d.id, w.id, w.url, w.salt, d.event, d.payload, d.attempts, w.created_by, w.projects, w.format
                  FROM webhook_deliveries d JOIN webhooks w ON w.id = d.webhook_id
                  WHERE d.status = 'pending' AND d.next_attempt_at <= ?1 AND w.active = 1
                  ORDER BY d.next_attempt_at, d.id LIMIT ?2",
@@ -470,13 +472,18 @@ pub async fn deliver_due(state: &AppState, slug: &str, db: &Database, at: i64) -
                             event: r.get(4)?,
                             payload: r.get(5)?,
                             attempts: r.get(6)?,
+                            format: r.get(9)?,
                         },
                     ))
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
-            let mut due = vec![];
+            let mut due: Vec<Due> = vec![];
             let mut refused = vec![];
             for (hook, d) in rows {
+                if chat::is_chat(&d.format) && due.iter().any(|x| x.hook == d.hook) {
+                    continue;
+                }
+
                 if still_visible(c, &owners, &hook, &d.payload)? {
                     due.push(d);
                 } else {
@@ -510,8 +517,17 @@ pub async fn deliver_due(state: &AppState, slug: &str, db: &Database, at: i64) -
     let mut sends = tokio::task::JoinSet::new();
     for d in due {
         let secret = signing_secret(state.secret.expose(), slug, d.hook, &d.salt);
+        let body = chat::body(&d.format, &state.settings.public_url, &d.payload);
+        let signed = !chat::is_chat(&d.format);
         sends.spawn_blocking(move || {
-            let outcome = send(&d.url, &secret, d.id, &d.event, &d.payload, allow_local);
+            let outcome = send(
+                &d.url,
+                signed.then_some(secret.as_str()),
+                d.id,
+                &d.event,
+                &body,
+                allow_local,
+            );
             (d.id, d.attempts, outcome)
         });
     }
@@ -578,7 +594,7 @@ pub(crate) fn agent(allow_local: bool) -> ureq::Agent {
 
 fn send(
     url: &str,
-    secret: &str,
+    secret: Option<&str>,
     delivery: i64,
     event: &str,
     body: &str,
@@ -590,13 +606,17 @@ fn send(
 
     let started = Instant::now();
     let ms = || started.elapsed().as_millis() as i64;
-    let result = agent(allow_local)
+    let request = agent(allow_local)
         .post(url)
-        .header("Content-Type", "application/json")
-        .header("Tazko-Event", event)
-        .header("Tazko-Delivery", delivery.to_string())
-        .header("Tazko-Signature", signature(secret, now(), body))
-        .send(body);
+        .header("Content-Type", "application/json");
+    let request = match secret {
+        Some(secret) => request
+            .header("Tazko-Event", event)
+            .header("Tazko-Delivery", delivery.to_string())
+            .header("Tazko-Signature", signature(secret, now(), body)),
+        None => request,
+    };
+    let result = request.send(body);
     match result {
         Ok(res) => {
             let code = res.status().as_u16();

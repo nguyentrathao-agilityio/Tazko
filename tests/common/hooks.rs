@@ -31,7 +31,11 @@ pub struct World {
 }
 
 pub async fn world() -> World {
-    let app = TestApp::new();
+    world_with("").await
+}
+
+pub async fn world_with(env: &str) -> World {
+    let app = TestApp::with_env(env);
     let org = app.company("company-a", "active").await;
     let boss = person(&app, "boss@a.example").await;
     let owner = person(&app, "lead@a.example").await;

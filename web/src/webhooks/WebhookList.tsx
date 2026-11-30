@@ -73,10 +73,11 @@ export function WebhookList({ path, projects }: { path: string; projects: Projec
     void creating
       .run(async () => {
         const digest_hour = f.has('digest') ? localHourInUtc(Number(f.get('digest'))) : undefined
-        const r = await api<{ id: number; secret: string }>('POST', path, { url, events, projects: pick ? [Number(pick)] : undefined, digest_hour })
+        const format = String(f.get('format') ?? 'json')
+        const r = await api<{ id: number; secret: string }>('POST', path, { url, events, projects: pick ? [Number(pick)] : undefined, digest_hour, format })
         close()
         setOpen(r.id)
-        setSecret(r.secret)
+        if (format === 'json') setSecret(r.secret)
       })
       .finally(() => setBusy(false))
   }
@@ -102,7 +103,10 @@ export function WebhookList({ path, projects }: { path: string; projects: Projec
             <div className="row hookr">
               <span className={`pill ${PILL[health(h)]}`}>{t(`webhooks.${health(h)}`)}</span>
               <div className="grow hooku">
-                <b>{h.url}</b>
+                <b>
+                  {h.format === 'slack' && `${t('webhooks.formatSlackShort')} · `}
+                  {h.url}
+                </b>
                 <small className="muted">
                   {t('webhooks.summary', {
                     n: h.events.length,
@@ -131,6 +135,14 @@ export function WebhookList({ path, projects }: { path: string; projects: Projec
         <Modal label={t('webhooks.add')} onClose={close}>
           <h2>{t('webhooks.add')}</h2>
           <form onSubmit={create} noValidate>
+            <div className="field">
+              <label htmlFor="hk-f">{t('webhooks.format')}</label>
+              <select id="hk-f" name="format" defaultValue="json" style={{ width: '100%' }}>
+                <option value="json">{t('webhooks.formatJson')}</option>
+                <option value="slack">{t('webhooks.formatSlack')}</option>
+              </select>
+              <small className="hint">{t('webhooks.formatHint')}</small>
+            </div>
             <div className="field">
               <label htmlFor="hk-u">{t('webhooks.address')}</label>
               <input type="text" inputMode="url" id="hk-u" name="url" placeholder="https://example.com/hooks/tazko" maxLength={500} required />

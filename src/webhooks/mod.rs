@@ -19,6 +19,7 @@ use crate::api::COMPANY_PREFIX;
 use crate::api::tokens::member_project;
 use crate::company::CompanyOwner;
 use crate::error::{ApiError, bad};
+use crate::integrations::chat;
 use crate::projects::path_id;
 use crate::session::{hex, now, random_token};
 use crate::state::AppState;
@@ -78,7 +79,7 @@ pub(crate) fn parse_list<T: serde::de::DeserializeOwned>(raw: Option<String>) ->
 
 const HOOK_SELECT: &str = "SELECT w.id, w.url, w.events, w.projects, w.active, w.created_at,
         coalesce(nullif(p.name, ''), p.email),
-        d.status, d.response_code, coalesce(d.finished_at, d.created_at), w.digest_hour
+        d.status, d.response_code, coalesce(d.finished_at, d.created_at), w.digest_hour, w.format
      FROM webhooks w
      LEFT JOIN people p ON p.id = w.created_by
      LEFT JOIN webhook_deliveries d ON d.id = (SELECT max(x.id) FROM webhook_deliveries x WHERE x.webhook_id = w.id AND x.attempts > 0)";
@@ -98,7 +99,7 @@ fn hooks(c: &Connection, only: Option<i64>) -> rusqlite::Result<Vec<Value>> {
             .map(|ids| ids.iter().filter_map(|i| names.get(i)).collect::<Vec<_>>());
         Ok(json!({
             "id": r.get::<_, i64>(0)?,
-            "url": r.get::<_, String>(1)?,
+            "url": chat::shown_url(&r.get::<_, String>(11)?, &r.get::<_, String>(1)?),
             "events": parse_list::<String>(r.get(2)?).unwrap_or_default(),
             "projects": projects,
             "project_names": project_names,
@@ -111,6 +112,7 @@ fn hooks(c: &Connection, only: Option<i64>) -> rusqlite::Result<Vec<Value>> {
                 "at": r.get::<_, Option<i64>>(9)?,
             },
             "digest_hour": r.get::<_, i64>(10)?,
+            "format": r.get::<_, String>(11)?,
         }))
     })?
     .collect()
@@ -150,6 +152,14 @@ struct NewHook {
     projects: Option<Vec<i64>>,
     #[serde(default = "default_digest_hour")]
     digest_hour: i64,
+    #[serde(default)]
+    format: Option<String>,
+}
+
+fn format_of(raw: Option<String>, url: &str, allow_local: bool) -> Result<String, ApiError> {
+    let format = raw.unwrap_or_else(|| chat::JSON.into());
+    chat::validate(&format, url, allow_local).map_err(|e| bad(&e))?;
+    Ok(format)
 }
 
 fn valid_hour(hour: Option<i64>) -> Result<(), ApiError> {
@@ -192,6 +202,7 @@ async fn create(
     }
 
     valid_hour(Some(body.digest_hour))?;
+    let format = format_of(body.format, &url, allow_local)?;
 
     if body.projects.as_ref().is_some_and(Vec::is_empty) {
         return Err(bad(
@@ -220,8 +231,8 @@ async fn create(
                 }
             }
             tx.execute(
-                "INSERT INTO webhooks (url, events, projects, salt, created_by, digest_hour) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![url, events_json, projects_json, stored, by, digest_hour],
+                "INSERT INTO webhooks (url, events, projects, salt, created_by, digest_hour, format) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![url, events_json, projects_json, stored, by, digest_hour, format],
             )?;
             let id = tx.last_insert_rowid();
             worker::restart_cursor(&tx, id)?;

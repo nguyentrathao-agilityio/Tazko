@@ -9,6 +9,7 @@ export type Webhook = {
   by: string | null
   last: { status: string | null; code: number | null; at: number | null }
   digest_hour: number
+  format: 'json' | 'slack'
 }
 
 export type Delivery = {
