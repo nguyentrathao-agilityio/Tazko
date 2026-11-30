@@ -17,7 +17,21 @@ Content-Type: application/json
 
 ## Field mapping
 
-Each field is a JSON pointer into the body. Defaults: title `/title`, description `/description` (Markdown, sanitised), labels `/labels` (an array of names, an array of objects with a `name`, or a comma-separated string; names not on the board are noted in the delivery log; labels are only added, never removed), due `/due` (unix seconds, `YYYY-MM-DD` at noon UTC, or an ISO date and time such as `2030-01-02T10:00:00Z` or `+07:00`), id `/id` (up to 200 characters). An empty pointer ignores that field. Presets for common senders can fill this mapping later.
+Each field is a JSON pointer into the body. Defaults: title `/title`, description `/description` (Markdown, sanitised), labels `/labels` (an array of names, an array of objects with a `name`, or a comma-separated string; names not on the board are noted in the delivery log; labels are only added, never removed), due `/due` (unix seconds, `YYYY-MM-DD` at noon UTC, or an ISO date and time such as `2030-01-02T10:00:00Z` or `+07:00`), id `/id` (up to 200 characters). An empty pointer ignores that field.
+
+## Presets
+
+Instead of a mapping, a webhook can read a tool's own payload. Choose it under **Sent by** when adding the webhook, then paste the address into that tool's webhook settings.
+
+| Preset | Accepts | Card |
+| --- | --- | --- |
+| Read AI meeting reports (`read_ai`) | The meeting report webhook (`session_id`, `title`, `summary`, `action_items`, `report_url`) | Title `Meeting: <title>`; description with the summary, the action items as a list and a link to the report; one card per meeting (`session_id`) |
+| Sentry issue alerts (`sentry`) | Issue alert (`event_alert`: `data.event`, `data.issue_alert`) and issue (`data.issue`) webhooks from an internal integration | Title of the event or issue; description with the alert rule, level, culprit and a link to the issue; the level (for example `error`) as a label if the board has one with that name; one card per issue (`issue_id`) |
+
+- **Read AI:** in Read AI, add a webhook (Integrations → Webhooks) with the Tazko address. Each finished meeting report creates a card; sending the same report again updates it.
+- **Sentry:** create an internal integration with the Tazko address as its webhook URL and the issue or alert resources ticked, then add "Send a notification via" that integration to an alert rule. Repeated alerts for one issue update the same card.
+- Only `http` and `https` links are kept. A payload that is not the tool's shape is refused with `422` and shown under Deliveries.
+- The tools' own request signatures are not checked yet; as for any incoming webhook, the secret address is the credential.
 
 ## Safety
 

@@ -17,6 +17,7 @@ use crate::cards::{end_of_list, open_list, open_list_or_first};
 use crate::db::{DbError, valid_slug};
 use crate::error::{ApiError, bad};
 use crate::events::{self, At};
+use crate::integrations::presets;
 use crate::projects::{Act, path_id};
 use crate::sanitize;
 use crate::session::{hash_token, now, random_token};
@@ -38,6 +39,8 @@ pub struct Mapping {
     pub labels: String,
     pub due: String,
     pub external_id: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub preset: String,
 }
 
 impl Default for Mapping {
@@ -48,6 +51,7 @@ impl Default for Mapping {
             labels: "/labels".into(),
             due: "/due".into(),
             external_id: "/id".into(),
+            preset: String::new(),
         }
     }
 }
@@ -64,6 +68,27 @@ impl Mapping {
         .iter()
         .all(|p| p.is_empty() || (p.starts_with('/') && p.len() <= 200))
             && !self.title.is_empty()
+            && (self.preset.is_empty() || presets::known(&self.preset))
+    }
+
+    fn for_preset(self) -> Self {
+        if self.preset.is_empty() {
+            self
+        } else {
+            Self {
+                preset: self.preset,
+                ..Self::default()
+            }
+        }
+    }
+
+    pub fn incoming(&self, body: Value) -> Result<Incoming, String> {
+        let body = if self.preset.is_empty() {
+            body
+        } else {
+            presets::apply(&self.preset, &body)?
+        };
+        read(&body, self)
     }
 }
 
@@ -143,7 +168,7 @@ async fn list(board: Board) -> Result<Json<Value>, ApiError> {
         })
         .await?;
     Ok(Json(
-        json!({ "hooks": hooks, "defaults": Mapping::default() }),
+        json!({ "hooks": hooks, "defaults": Mapping::default(), "presets": presets::PRESETS.iter().map(|(id, name)| json!({ "id": id, "name": name })).collect::<Vec<_>>() }),
     ))
 }
 
@@ -170,9 +195,11 @@ async fn create(
     let mapping = body.mapping.unwrap_or_default();
     if !mapping.valid() {
         return Err(bad(
-            "each field must be a JSON pointer such as /title, and the title is required",
+            "each field must be a JSON pointer such as /title, the title is required, and the preset must be one of the listed ones",
         ));
     }
+
+    let mapping = mapping.for_preset();
 
     let token = random_token();
     let hash = hash_token(&token);
@@ -590,7 +617,11 @@ async fn receive(
 
     let parsed = serde_json::from_slice::<Value>(&body)
         .map_err(|_| (StatusCode::BAD_REQUEST, "the body is not JSON".to_string()))
-        .and_then(|v| read(&v, &hook.mapping).map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e)));
+        .and_then(|v| {
+            hook.mapping
+                .incoming(v)
+                .map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e))
+        });
     let result = db
         .write(move |c| {
             let tx = c.transaction()?;
