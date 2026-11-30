@@ -111,17 +111,17 @@ export function WebhookList({ path, projects }: { path: string; projects: Projec
                   })}
                 </small>
               </div>
-              {h.events.includes('board.digest') && (
-                <label className="row" style={{ gap: 6 }}>
-                  <small className="muted">{t('webhooks.digestAt')}</small>
-                  <HourPicker id={`hk-d-${h.id}`} value={utcHourInLocal(h.digest_hour)} onChange={(hour) => void run(() => api('PATCH', `${path}/${h.id}`, { digest_hour: localHourInUtc(hour) }))} />
-                </label>
-              )}
               <Switch label={t('webhooks.active')} on={h.active} onChange={(active) => void run(() => api('PATCH', `${path}/${h.id}`, { active }))} />
               <button type="button" className="btn sm" aria-expanded={open === h.id} onClick={() => setOpen(open === h.id ? null : h.id)}>
                 {t(open === h.id ? 'webhooks.hide' : 'webhooks.deliveries')}
               </button>
             </div>
+            {h.events.includes('board.digest') && (
+              <label className="row" style={{ gap: 6, marginTop: 8 }}>
+                <small className="muted">{t('webhooks.digestAt')}</small>
+                <HourPicker id={`hk-d-${h.id}`} value={utcHourInLocal(h.digest_hour)} onChange={(hour) => void run(() => api('PATCH', `${path}/${h.id}`, { digest_hour: localHourInUtc(hour) }))} />
+              </label>
+            )}
             {open === h.id && <Deliveries path={path} hook={h} onRemoved={reload} />}
           </div>
         ))}
