@@ -40,11 +40,17 @@ pub enum Provider {
 }
 
 impl Provider {
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Provider::GitHub => "github",
             Provider::GitLab => "gitlab",
         }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        [Provider::GitHub, Provider::GitLab]
+            .into_iter()
+            .find(|p| p.name() == s)
     }
 }
 
@@ -269,7 +275,8 @@ async fn list(
         .db
         .read(|c| {
             let mut stmt = c.prepare(
-                "SELECT g.id, g.provider, g.host, g.account, g.created_at, coalesce(nullif(p.name, ''), p.email)
+                "SELECT g.id, g.provider, g.host, g.account, g.created_at, coalesce(nullif(p.name, ''), p.email),
+                        g.events_secret IS NOT NULL, g.last_event_at
                  FROM git_connections g LEFT JOIN people p ON p.id = g.created_by ORDER BY g.id",
             )?;
             let rows = stmt
@@ -281,6 +288,8 @@ async fn list(
                         "account": r.get::<_, String>(3)?,
                         "created_at": r.get::<_, i64>(4)?,
                         "by": r.get::<_, Option<String>>(5)?,
+                        "events": r.get::<_, bool>(6)?,
+                        "last_event_at": r.get::<_, Option<i64>>(7)?,
                     }))
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
@@ -523,7 +532,7 @@ async fn changes(
     let card = path_id(&params, "card")?;
     let id = board.id;
     let co = &board.project.company;
-    let (description, connections) = co
+    let (description, connections, linked) = co
         .db
         .read(move |c| {
             let description: Option<String> = c
@@ -537,7 +546,21 @@ async fn changes(
             let connections = stmt
                 .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
                 .collect::<Result<HashMap<_, _>, _>>()?;
-            Ok((description, connections))
+            let mut stmt = c.prepare(
+                "SELECT kind, url, title, state, updated_at FROM card_code_links WHERE card_id = ?1 ORDER BY updated_at DESC, id DESC LIMIT 20",
+            )?;
+            let linked = stmt
+                .query_map([card], |r| {
+                    Ok(json!({
+                        "kind": r.get::<_, String>(0)?,
+                        "url": r.get::<_, String>(1)?,
+                        "title": r.get::<_, String>(2)?,
+                        "state": r.get::<_, String>(3)?,
+                        "updated_at": r.get::<_, i64>(4)?,
+                    }))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok((description, connections, linked))
         })
         .await?;
     let description = description.ok_or(ApiError::NotFound)?;
@@ -560,15 +583,19 @@ async fn changes(
         }
     }
 
-    if !fetch.is_empty() {
-        state
+    if !fetch.is_empty()
+        && state
             .rate
             .hit_up_to(
                 &format!("git-preview:{org}:{}", co.user.0.user_id),
                 now(),
                 PREVIEW_PER_MINUTE,
             )
-            .map_err(ApiError::TooMany)?;
+            .is_err()
+    {
+        for (_, link, _) in fetch.drain(..) {
+            out.push(failed(&link, "too many previews; try again in a minute"));
+        }
     }
 
     let generation = cache()
@@ -614,7 +641,7 @@ async fn changes(
         }
     }
 
-    Ok(Json(json!({ "changes": out })))
+    Ok(Json(json!({ "changes": out, "linked": linked })))
 }
 
 #[cfg(test)]

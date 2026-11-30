@@ -221,3 +221,218 @@ async fn owners_connect_git_servers_and_members_get_link_previews() {
         .await;
     assert_eq!(audit, vec!["git_connection_removed"]);
 }
+
+#[tokio::test]
+async fn signed_git_events_link_cards_by_number_and_move_merged_ones() {
+    use hmac::{Hmac, KeyInit, Mac};
+
+    let w = world().await;
+    let boss_id = w.boss.id;
+    w.app
+        .state
+        .dbs
+        .tenant("company-a")
+        .unwrap()
+        .write(move |c| {
+            c.execute("INSERT OR IGNORE INTO people (id, name) VALUES (?1, 'Boss')", [boss_id])?;
+            c.execute(
+                "INSERT OR IGNORE INTO project_members (project_id, user_id, role) SELECT id, ?1, 'member' FROM projects",
+                [boss_id],
+            )?;
+            Ok(c.execute(
+                "INSERT INTO git_connections (provider, host, account, token, created_by) VALUES ('github', 'github.com', 'bot', 'x', ?1)",
+                [boss_id],
+            )?)
+        })
+        .await
+        .unwrap();
+    let base = format!("{C}/integrations/git/1/events");
+    let (s, _) = req(&w.app, &w.member, Method::POST, &base, None).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, made) = req(&w.app, &w.boss, Method::POST, &base, None).await;
+    assert_eq!(s, StatusCode::OK, "{made}");
+    let url = made["url"].as_str().unwrap().to_string();
+    let secret = made["secret"].as_str().unwrap().to_string();
+    assert!(url.ends_with("/api/v1/in/git/company-a/1"), "{url}");
+
+    let (_, card) = req(
+        &w.app,
+        &w.owner,
+        Method::POST,
+        &format!("{C}/boards/{}/cards", w.board),
+        Some(json!({ "list_id": w.list, "title": "Login" })),
+    )
+    .await;
+    let card = &card["cards"][0];
+    let id = card["id"].as_i64().unwrap();
+    let number: i64 = w
+        .app
+        .state
+        .dbs
+        .tenant("company-a")
+        .unwrap()
+        .read(move |c| {
+            Ok(c.query_row("SELECT number FROM cards WHERE id = ?1", [id], |r| r.get(0))?)
+        })
+        .await
+        .unwrap();
+    let (_, board) = req(
+        &w.app,
+        &w.owner,
+        Method::GET,
+        &format!("{C}/boards/{}", w.board),
+        None,
+    )
+    .await;
+    let done = board["lists"].as_array().unwrap().last().unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    let rule = format!("{C}/boards/{}/code-rule", w.board);
+    let (s, _) = req(
+        &w.app,
+        &w.member,
+        Method::PUT,
+        &rule,
+        Some(json!({ "merged_list_id": done })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "only project owners set the rule");
+    let (s, _) = req(
+        &w.app,
+        &w.owner,
+        Method::PUT,
+        &rule,
+        Some(json!({ "merged_list_id": done })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+
+    let send = |body: Value, secret: &str| {
+        let raw = body.to_string();
+        let mut mac = <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(secret.as_bytes()).unwrap();
+        mac.update(raw.as_bytes());
+        let sig = format!(
+            "sha256={}",
+            tazko::session::hex(&mac.finalize().into_bytes())
+        );
+        let path = url
+            .split_once("/api/")
+            .map(|(_, r)| format!("/api/{r}"))
+            .unwrap();
+        let app = &w.app;
+        async move {
+            let res = app
+                .send(
+                    axum::http::Request::builder()
+                        .method(Method::POST)
+                        .uri(path)
+                        .header("content-type", "application/json")
+                        .header("x-github-event", "pull_request")
+                        .header("x-hub-signature-256", sig)
+                        .body(axum::body::Body::from(raw))
+                        .unwrap(),
+                )
+                .await;
+            let status = res.status();
+            (
+                status,
+                serde_json::from_str::<Value>(&common::body_text(res).await).unwrap_or(Value::Null),
+            )
+        }
+    };
+    let opened = json!({
+        "action": "opened",
+        "pull_request": { "title": format!("Login page TZ-{number}"), "state": "open", "merged": false,
+                          "html_url": "https://github.com/acme/shop/pull/5", "head": { "ref": "login" } },
+    });
+    let (s, _) = send(opened.clone(), "wrong").await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    let (s, v) = send(opened, &secret).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v, json!({ "received": true }));
+
+    let merged = json!({
+        "action": "closed",
+        "pull_request": { "title": format!("Login page TZ-{number}"), "state": "closed", "merged": true,
+                          "html_url": "https://github.com/acme/shop/pull/5", "head": { "ref": "login" } },
+    });
+    let (_, v) = send(merged, &secret).await;
+    assert_eq!(v, json!({ "received": true }));
+    let (_, c) = req(
+        &w.app,
+        &w.member,
+        Method::GET,
+        &format!("{C}/boards/{}/cards/{id}", w.board),
+        None,
+    )
+    .await;
+    assert_eq!(c["list"]["id"], done);
+    let (_, changes) = req(
+        &w.app,
+        &w.member,
+        Method::GET,
+        &format!("{C}/boards/{}/cards/{id}/changes", w.board),
+        None,
+    )
+    .await;
+    assert_eq!(changes["linked"][0]["state"], "merged");
+    assert_eq!(
+        changes["linked"][0]["url"],
+        "https://github.com/acme/shop/pull/5"
+    );
+
+    let elsewhere = json!({
+        "action": "opened",
+        "pull_request": { "title": format!("Phish TZ-{number}"), "state": "open",
+                          "html_url": "https://evil.example/pull/1", "head": { "ref": "x" } },
+    });
+    send(elsewhere, &secret).await;
+    let (_, changes) = req(
+        &w.app,
+        &w.member,
+        Method::GET,
+        &format!("{C}/boards/{}/cards/{id}/changes", w.board),
+        None,
+    )
+    .await;
+    assert_eq!(
+        changes["linked"].as_array().unwrap().len(),
+        1,
+        "links must point at the connected server"
+    );
+
+    let (board, owner_id) = (w.board, w.owner.id);
+    w.app
+        .state
+        .dbs
+        .tenant("company-a")
+        .unwrap()
+        .write(move |c| {
+            c.execute("UPDATE boards SET restricted = 1 WHERE id = ?1", [board])?;
+            Ok(c.execute(
+                "INSERT INTO board_access (board_id, user_id) VALUES (?1, ?2)",
+                [board, owner_id],
+            )?)
+        })
+        .await
+        .unwrap();
+    let hidden = json!({
+        "action": "opened",
+        "pull_request": { "title": format!("More TZ-{number}"), "state": "open",
+                          "html_url": "https://github.com/acme/shop/pull/6", "head": { "ref": "y" } },
+    });
+    send(hidden, &secret).await;
+    let (_, changes) = req(
+        &w.app,
+        &w.owner,
+        Method::GET,
+        &format!("{C}/boards/{}/cards/{id}/changes", w.board),
+        None,
+    )
+    .await;
+    assert_eq!(
+        changes["linked"].as_array().unwrap().len(),
+        1,
+        "no links on a board the connecting owner cannot see"
+    );
+}

@@ -5,8 +5,9 @@ import { useRun } from '@/projects/useRun'
 import { ErrorNote } from '@/ui/ErrorNote'
 import { when } from '@/ui/format'
 import { useLoad } from '@/ui/useLoad'
+import { SecretModal } from '@/tokens/SecretModal'
 
-type Connection = { id: number; provider: string; host: string; account: string; created_at: number; by: string | null }
+type Connection = { id: number; provider: string; host: string; account: string; created_at: number; by: string | null; events: boolean; last_event_at: number | null }
 type Host = { provider: string; host: string }
 
 const PROVIDER_NAME: Record<string, string> = { github: 'GitHub', gitlab: 'GitLab' }
@@ -17,6 +18,14 @@ export function GitConnections({ path }: { path: string }) {
   const { data, error: loadError, reload } = useLoad(() => api<{ connections: Connection[]; hosts: Host[] }>('GET', path), path)
   const { error, run } = useRun(reload)
   const [asking, setAsking] = useState<number | null>(null)
+  const [events, setEvents] = useState<{ host: string; text: string } | null>(null)
+  const [replacing, setReplacing] = useState<number | null>(null)
+  const setUp = (c: Connection) =>
+    void run(async () => {
+      const made = await api<{ url: string; secret: string }>('POST', `${path}/${c.id}/events`)
+      setReplacing(null)
+      setEvents({ host: c.host, text: `${made.url}\n${made.secret}` })
+    })
   const free = (data?.hosts ?? []).filter((h) => !data?.connections.some((c) => c.host === h.host))
 
   const add = (e: FormEvent<HTMLFormElement>) => {
@@ -42,9 +51,21 @@ export function GitConnections({ path }: { path: string }) {
               <b>
                 {providerName(c.provider)} · {c.host}
               </b>
-              <small className="muted">{t('git.as', { account: c.account, by: c.by ?? '—', when: when(c.created_at) })}</small>
+              <small className="muted">
+                {t('git.as', { account: c.account, by: c.by ?? '—', when: when(c.created_at) })}
+                {c.last_event_at && ` · ${t('git.lastEvent', { when: when(c.last_event_at) })}`}
+              </small>
             </div>
-            {asking === c.id ? (
+            {replacing === c.id ? (
+              <>
+                <button type="button" className="btn sm danger" onClick={() => setUp(c)}>
+                  {t('git.confirmReplace')}
+                </button>
+                <button type="button" className="btn sm" onClick={() => setReplacing(null)}>
+                  {t('common.cancel')}
+                </button>
+              </>
+            ) : asking === c.id ? (
               <>
                 <button type="button" className="btn sm danger" onClick={() => void run(() => api('DELETE', `${path}/${c.id}`)).then(() => setAsking(null))}>
                   {t('git.confirmRemove')}
@@ -54,9 +75,14 @@ export function GitConnections({ path }: { path: string }) {
                 </button>
               </>
             ) : (
-              <button type="button" className="btn sm" onClick={() => setAsking(c.id)}>
-                {t('git.remove')}
-              </button>
+              <>
+                <button type="button" className="btn sm" onClick={() => (c.events ? setReplacing(c.id) : setUp(c))}>
+                  {c.events ? t('git.replaceEvents') : t('git.events')}
+                </button>
+                <button type="button" className="btn sm" onClick={() => setAsking(c.id)}>
+                  {t('git.remove')}
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -84,6 +110,7 @@ export function GitConnections({ path }: { path: string }) {
         </form>
       )}
       <p className="hint">{t('git.selfHosted')}</p>
+      {events && <SecretModal title={t('git.eventsTitle', { host: events.host })} lead={t('git.eventsLead')} label={t('git.eventsLabel')} text={events.text} onClose={() => setEvents(null)} />}
     </section>
   )
 }

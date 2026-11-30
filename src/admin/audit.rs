@@ -92,6 +92,7 @@ pub fn actions_of(kind: &str) -> Option<&'static [&'static str]> {
             "inbound_hook_created",
             "git_connection_added",
             "git_connection_removed",
+            "git_connection_events_secret",
             "inbound_hook_rotated",
             "inbound_hook_revoked",
         ]),

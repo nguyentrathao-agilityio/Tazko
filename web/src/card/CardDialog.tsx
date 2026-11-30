@@ -329,7 +329,7 @@ export function CardDialog({
               ) : (
                 <div className="desc empty">{t('boardMenu.noDescription')}</div>
               )}
-              {card.description && !editingDesc && <ChangePreviews cardPath={path} description={card.description} />}
+              {!editingDesc && <ChangePreviews cardPath={path} description={card.description ?? ""} />}
             </section>
             <FieldsSection defs={board.fields ?? []} values={card.fields ?? {}} edit={edit} path={path} run={run} />
             {card.checklists.map((k, i) => (
