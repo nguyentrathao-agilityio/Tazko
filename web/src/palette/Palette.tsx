@@ -10,7 +10,7 @@ export function Palette({ items, onClose, special }: { items: Command[]; onClose
   const [on, setOn] = useState(0)
   const list = useRef<HTMLDivElement>(null)
   const extra = special?.(q) ?? null
-  const shown = extra ? [] : narrow(items, q)
+  const shown = narrow(items, q)
   const at = Math.min(on, Math.max(shown.length - 1, 0))
 
   useEffect(() => {
@@ -74,7 +74,7 @@ export function Palette({ items, onClose, special }: { items: Command[]; onClose
           autoFocus
         />
         {extra?.node}
-        <div className="res" id="pal-r" role="listbox" aria-label={t('palette.title')} ref={list} hidden={Boolean(extra)}>
+        <div className="res" id="pal-r" role="listbox" aria-label={t('palette.title')} ref={list}>
           {shown.map((c, i) => (
             <div key={c.id}>
               {(i === 0 || shown[i - 1].group !== c.group) && <div className="sub">{t(`palette.group.${c.group}` as MessageKey)}</div>}

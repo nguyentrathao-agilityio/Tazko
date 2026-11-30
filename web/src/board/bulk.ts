@@ -1,5 +1,6 @@
 import { api } from '@/http'
 import type { CardData, ListData } from '@/board/types'
+import { doneBody } from '@/card/repeat'
 
 export type Undo = () => Promise<unknown>
 
@@ -64,10 +65,21 @@ export async function archiveCards(base: string, cards: CardData[]): Promise<Out
   return { done: ok.length, undo: () => eachAtOnce(ok, (c) => api('POST', `${base}/cards/${c.id}/restore`)), error }
 }
 
-export async function patchCards(base: string, cards: CardData[], field: 'due_at' | 'done', value: number | boolean): Promise<Outcome> {
-  const changed = cards.filter((c) => (field === 'done' ? Boolean(c.done) : (c.due_at ?? null)) !== value)
-  const { ok, error } = await settle(changed, (c) => api('PATCH', `${base}/cards/${c.id}`, { [field]: value }))
-  const undo = () => eachAtOnce(ok, (c) => api('PATCH', `${base}/cards/${c.id}`, { [field]: field === 'done' ? Boolean(c.done) : (c.due_at ?? null) }))
+export async function setDueOnCards(base: string, cards: CardData[], due: number): Promise<Outcome> {
+  const changed = cards.filter((c) => (c.due_at ?? null) !== due)
+  const { ok, error } = await settle(changed, (c) => api('PATCH', `${base}/cards/${c.id}`, { due_at: due }))
+  return { done: cards.length, undo: () => eachAtOnce(ok, (c) => api('PATCH', `${base}/cards/${c.id}`, { due_at: c.due_at ?? null })), error }
+}
+
+export async function completeCards(base: string, cards: CardData[]): Promise<Outcome> {
+  const open = cards.filter((c) => !c.done)
+  const repeated = new Set<number>()
+  const { ok, error } = await settle(open, async (c) => {
+    const res = await api<{ repeated?: unknown } | null>('PATCH', `${base}/cards/${c.id}`, doneBody(true))
+    if (res?.repeated) repeated.add(c.id)
+  })
+  const undo = () =>
+    eachAtOnce(ok, (c) => (repeated.has(c.id) ? api('POST', `${base}/cards/${c.id}/repeat/undo`) : api('PATCH', `${base}/cards/${c.id}`, doneBody(false))))
   return { done: cards.length, undo, error }
 }
 
@@ -84,5 +96,7 @@ export async function runAll(steps: (() => Promise<Outcome>)[]): Promise<Outcome
 }
 
 async function undoAll(undos: Undo[]) {
-  for (const u of [...undos].reverse()) await u()
+  let failed: unknown = null
+  for (const u of [...undos].reverse()) await u().catch((e: unknown) => (failed = failed ?? e))
+  if (failed) throw failed
 }

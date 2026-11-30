@@ -6,12 +6,13 @@ import type { Structured } from '@/palette/structured'
 
 const SHOWN = 5
 
-export function CommandPreview({ cmd, cards, lists, labels, people }: { cmd: Structured; cards: CardData[]; lists: ListData[]; labels: Label[]; people: BoardPerson[] }) {
+export function CommandPreview({ cmd, cards, lists, labels, people, filtered }: { cmd: Structured; cards: CardData[]; lists: ListData[]; labels: Label[]; people: BoardPerson[]; filtered: boolean }) {
   if (cmd.problems.length) {
     return (
       <div className="cmdp bad" role="status">
         {cmd.problems.map((p) => {
-          const [kind, text = ''] = p.split(':')
+          const at = p.indexOf(':')
+          const [kind, text] = at < 0 ? [p, ''] : [p.slice(0, at), p.slice(at + 1)]
           return <p key={p}>{t(`command.problem.${kind}` as MessageKey, { text })}</p>
         })}
       </div>
@@ -46,6 +47,7 @@ export function CommandPreview({ cmd, cards, lists, labels, people }: { cmd: Str
       ) : (
         <p className="muted">{t('command.none')}</p>
       )}
+      {filtered && <p className="hint">{t('command.filtered')}</p>}
       {cards.length > 0 && <p className="hint">{t('command.enter')}</p>}
     </div>
   )

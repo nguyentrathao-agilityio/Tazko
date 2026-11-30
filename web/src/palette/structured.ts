@@ -11,13 +11,16 @@ const VERBS = new Set(['move', 'assign', 'label', 'tag', 'archive', 'done', 'com
 
 const hasAction = (a: Actions) => a.move !== null || a.labels.length > 0 || a.members.length > 0 || a.archive || a.done || a.due !== null
 
-function findList(lists: ListData[], name: string): ListData | undefined {
+function findList(lists: ListData[], name: string): ListData | 'ambiguous' | undefined {
   const n = fold(name.trim())
   if (!n) return undefined
-  return lists.find((l) => fold(l.title) === n) ?? lists.find((l) => fold(l.title).startsWith(n))
+  const exact = lists.find((l) => fold(l.title) === n)
+  if (exact) return exact
+  const starts = lists.filter((l) => fold(l.title).startsWith(n))
+  return starts.length > 1 ? 'ambiguous' : starts[0]
 }
 
-export function parseStructured(text: string, lists: ListData[], labels: Label[], people: BoardPerson[], now: Date = new Date()): Structured | null {
+export function parseStructured(text: string, lists: ListData[], labels: Label[], people: BoardPerson[], now: Date = new Date(), me: number | null = null): Structured | null {
   const words = text.trim().split(/\s+/).filter(Boolean)
   if (!words.some((w) => VERBS.has(fold(w)))) return null
   const filter: Filter = { labels: [], members: [], mine: false, overdue: false, list: null, words: [] }
@@ -26,7 +29,7 @@ export function parseStructured(text: string, lists: ListData[], labels: Label[]
   let mode: 'filter' | 'assign' | 'label' | 'due' = 'filter'
   let moving = false
 
-  const listAfter = (i: number): [ListData | undefined, number] => {
+  const listAfter = (i: number): [ListData | 'ambiguous' | undefined, number] => {
     for (let k = words.length; k > i; k--) {
       const exact = lists.find((l) => fold(l.title) === fold(words.slice(i, k).join(' ')))
       if (exact) return [exact, k]
@@ -69,7 +72,9 @@ export function parseStructured(text: string, lists: ListData[], labels: Label[]
     }
     if ((w === 'to' && moving) || w === 'in') {
       const [list, next] = listAfter(i + 1)
-      if (!list) problems.push(`list:${words.slice(i + 1, next).join(' ')}`)
+      const named = words.slice(i + 1, next).join(' ')
+      if (list === 'ambiguous') problems.push(`listAmbiguous:${named}`)
+      else if (!list) problems.push(named ? `list:${named}` : 'target')
       else if (w === 'to') actions.move = list.id
       else filter.list = list.id
       i = next - 1
@@ -90,8 +95,9 @@ export function parseStructured(text: string, lists: ListData[], labels: Label[]
       continue
     }
     if (raw.startsWith('@') && raw.length > 1) {
-      if (fold(raw) === '@me' && mode !== 'assign') {
-        filter.mine = true
+      if (fold(raw) === '@me') {
+        if (mode !== 'assign') filter.mine = true
+        else if (me !== null) actions.members.push(me)
         continue
       }
       const hits = findPeople(people, raw.slice(1))
@@ -109,8 +115,10 @@ export function parseStructured(text: string, lists: ListData[], labels: Label[]
     else if (w === 'mine' || w === 'my') filter.mine = true
     else if (!['cards', 'card', 'all', 'the'].includes(w)) filter.words.push(w)
   }
-  if (moving && actions.move === null && !problems.some((p) => p.startsWith('list:'))) problems.push('target')
+  if (moving && actions.move === null && !problems.some((p) => p.startsWith('list') || p === 'target')) problems.push('target')
   if (!hasAction(actions) && !problems.length) problems.push('action')
+  const scoped = filter.labels.length || filter.members.length || filter.mine || filter.overdue || filter.list !== null || filter.words.length
+  if (!scoped && !problems.length) problems.push('scope')
   return { filter, actions, problems }
 }
 
