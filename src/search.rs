@@ -124,9 +124,12 @@ pub fn routes() -> Router<AppState> {
 async fn by_number(
     State(state): State<AppState>,
     company: Company,
-    axum::extract::Path(raw): axum::extract::Path<String>,
+    axum::extract::Path(params): axum::extract::Path<std::collections::HashMap<String, String>>,
 ) -> Result<Json<Value>, ApiError> {
-    let number: i64 = raw.parse().map_err(|_| ApiError::NotFound)?;
+    let number: i64 = params
+        .get("number")
+        .and_then(|n| n.parse().ok())
+        .ok_or(ApiError::NotFound)?;
     crate::projects::sync_person(&state, &company).await?;
     let user = company.user.0.user_id;
     let found = company
