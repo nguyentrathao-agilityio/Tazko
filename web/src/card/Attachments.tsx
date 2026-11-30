@@ -4,10 +4,13 @@ import { t } from '@/i18n'
 import { Icon } from '@/ui/Icon'
 import { ago } from '@/card/look'
 import { extOf, fileSize, fileUrl, isMediaName, playerOf, shortUrl, shownName, sizeShort, usage } from '@/card/files'
-import type { CardDetail } from '@/card/types'
+import type { Attachment, CardDetail } from '@/card/types'
 import { ENTER } from '@/keys/keyNames'
+import { Modal } from '@/ui/Modal'
 
 const SHOWN = 3
+
+const isPage = (a: Attachment) => a.kind === 'file' && a.type.startsWith('text/html')
 
 type Storage = { max_file: number; max_video?: number; used: number; limit: number | null }
 
@@ -25,6 +28,7 @@ export function AttachmentsSection({
   onAdd: (el: Element) => void
 }) {
   const [all, setAll] = useState(false)
+  const [previewing, setPreviewing] = useState<Attachment | null>(null)
   const list = card.attachments
   if (!list.length && !edit) return null
   const shown = all ? list : list.slice(-SHOWN)
@@ -64,6 +68,11 @@ export function AttachmentsSection({
                 </small>
                 {isCover && <span className="pill accent">{t('card.cover')}</span>}
               </div>
+              {isPage(a) && (
+                <button type="button" className="btn sm" onClick={() => setPreviewing(a)}>
+                  {t('attach.preview')}
+                </button>
+              )}
               {edit && (
                 <div className="row" style={{ flexWrap: 'nowrap' }}>
                   {a.image && (
@@ -86,6 +95,18 @@ export function AttachmentsSection({
           </div>
         )
       })}
+      {previewing && (
+        <Modal label={t('attach.previewOf', { name: previewing.name })} onClose={() => setPreviewing(null)}>
+          <div className="pvh">
+            <h2>{t('attach.previewOf', { name: previewing.name })}</h2>
+            <button type="button" className="ibtn" aria-label={t('pop.close')} onClick={() => setPreviewing(null)}>
+              <Icon name="x" />
+            </button>
+          </div>
+          <p className="hint">{t('attach.previewNote')}</p>
+          <iframe className="pvf" title={previewing.name} src={`${base}/attachments/${previewing.id}/preview`} sandbox="allow-scripts" referrerPolicy="no-referrer" />
+        </Modal>
+      )}
       {list.length > SHOWN && (
         <button type="button" className="more" aria-expanded={all} onClick={() => setAll(!all)}>
           {all ? t('card.showFewer') : t('attach.showAll', { n: list.length })}
