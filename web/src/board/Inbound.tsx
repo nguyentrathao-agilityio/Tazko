@@ -48,7 +48,10 @@ export function Inbound({ board, base, run }: { board: BoardData; base: string; 
         {t('inbound.lead')}
       </p>
       {shown && (
-        <SecretModal title={t('inbound.addressFor', { name: shown.name })} lead={t('inbound.addressOnce')} label={t('inbound.address')} text={shown.url} onClose={() => setShown(null)} />
+        <SecretModal title={t('inbound.addressFor', { name: shown.name })} lead={t('inbound.addressOnce')} label={t('inbound.address')} text={shown.url} onClose={() => {
+            setShown(null)
+            reload()
+          }} />
       )}
       {data?.hooks.length === 0 && !adding && <p className="hint">{t('inbound.none')}</p>}
       {data?.hooks.map((h) => (
@@ -62,7 +65,10 @@ export function Inbound({ board, base, run }: { board: BoardData; base: string; 
                 {h.failures > 0 && ` · ${t('inbound.failures', { n: h.failures })}`}
               </small>
             </span>
-            <button type="button" className="btn sm" aria-expanded={open === h.id} onClick={() => setOpen(open === h.id ? null : h.id)}>
+            <button type="button" className="btn sm" aria-expanded={open === h.id} onClick={() => {
+                setOpen(open === h.id ? null : h.id)
+                reload()
+              }}>
               {t('inbound.deliveries')}
             </button>
           </div>
