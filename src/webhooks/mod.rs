@@ -152,6 +152,14 @@ struct NewHook {
     digest_hour: i64,
 }
 
+fn valid_hour(hour: Option<i64>) -> Result<(), ApiError> {
+    if hour.is_some_and(|h| !(0..24).contains(&h)) {
+        return Err(bad("the summary hour must be from 0 to 23"));
+    }
+
+    Ok(())
+}
+
 fn default_digest_hour() -> i64 {
     1
 }
@@ -183,9 +191,7 @@ async fn create(
         return Err(bad(&format!("{e} is not a webhook event")));
     }
 
-    if !(0..24).contains(&body.digest_hour) {
-        return Err(bad("the summary hour must be from 0 to 23"));
-    }
+    valid_hour(Some(body.digest_hour))?;
 
     if body.projects.as_ref().is_some_and(Vec::is_empty) {
         return Err(bad(
@@ -243,9 +249,7 @@ async fn update(
 ) -> Result<StatusCode, ApiError> {
     owner.writing(&headers)?;
     let hook = path_id(&params, "hook")?;
-    if body.digest_hour.is_some_and(|h| !(0..24).contains(&h)) {
-        return Err(bad("the summary hour must be from 0 to 23"));
-    }
+    valid_hour(body.digest_hour)?;
 
     let found = owner
         .0

@@ -244,18 +244,43 @@ fn in_scope(c: &Connection, hook: &Hook, e: &Event) -> rusqlite::Result<bool> {
     let Some(project) = e.project else {
         return Ok(false);
     };
-    if hook
-        .projects
-        .as_ref()
-        .is_some_and(|p| !p.contains(&project))
-    {
+    sees(c, hook.projects.as_deref(), hook.owner, project, e.board)
+}
+
+pub(super) fn sees(
+    c: &Connection,
+    projects: Option<&[i64]>,
+    owner: i64,
+    project: i64,
+    board: Option<i64>,
+) -> rusqlite::Result<bool> {
+    if projects.is_some_and(|p| !p.contains(&project)) {
         return Ok(false);
     }
 
-    match e.board {
-        Some(board) => crate::realtime::allowed(c, board, hook.owner),
-        None => crate::api::tokens::member_project(c, hook.owner, project),
+    match board {
+        Some(board) => crate::realtime::allowed(c, board, owner),
+        None => crate::api::tokens::member_project(c, owner, project),
     }
+}
+
+pub(super) fn envelope(
+    c: &Connection,
+    slug: &str,
+    name: &str,
+    at: i64,
+    actor: Option<i64>,
+    project: Option<i64>,
+    board: Option<i64>,
+) -> rusqlite::Result<Value> {
+    Ok(json!({
+        "event": name,
+        "company": slug,
+        "created_at": at,
+        "actor": person(c, actor)?,
+        "project": named(c, "SELECT name FROM projects WHERE id = ?1", project)?,
+        "board": named(c, "SELECT name FROM boards WHERE id = ?1", board)?,
+    }))
 }
 
 fn named(c: &Connection, sql: &str, id: Option<i64>) -> rusqlite::Result<Value> {
@@ -312,14 +337,7 @@ fn payload(
     card_id: Option<i64>,
     e: &Event,
 ) -> rusqlite::Result<Option<Value>> {
-    let mut body = json!({
-        "event": name,
-        "company": slug,
-        "created_at": e.at,
-        "actor": person(c, e.actor)?,
-        "project": named(c, "SELECT name FROM projects WHERE id = ?1", e.project)?,
-        "board": named(c, "SELECT name FROM boards WHERE id = ?1", e.board)?,
-    });
+    let mut body = envelope(c, slug, name, e.at, e.actor, e.project, e.board)?;
     if let Some(id) = card_id {
         let Some(card) = card(c, id, e.board)? else {
             return Ok(None);

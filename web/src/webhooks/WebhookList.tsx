@@ -11,6 +11,7 @@ import { useLoad } from '@/ui/useLoad'
 import { SecretModal } from '@/tokens/SecretModal'
 import { Deliveries } from '@/webhooks/Deliveries'
 import { health, type Webhook } from '@/webhooks/types'
+import { localHourInUtc, utcHourInLocal } from '@/ui/hours'
 
 type Project = { id: number; name: string }
 
@@ -20,17 +21,13 @@ const PILL = { paused: '', healthy: 'ok', failing: 'bad' } as const
 
 const HOURS = Array.from({ length: 24 }, (_, h) => h)
 
-const shift = () => Math.round(new Date().getTimezoneOffset() / 60)
-
-const toUtcHour = (local: number) => (((local + shift()) % 24) + 24) % 24
-
-const toLocalHour = (utc: number) => (((utc - shift()) % 24) + 24) % 24
+const DEFAULT_HOUR = 8
 
 const clock = (h: number) => `${String(h).padStart(2, '0')}:00`
 
 function HourPicker({ id, value, onChange }: { id: string; value?: number; onChange?: (hour: number) => void }) {
   return (
-    <select id={id} name="digest" defaultValue={value ?? 8} onChange={onChange && ((e) => onChange(Number(e.target.value)))}>
+    <select id={id} name="digest" defaultValue={value ?? DEFAULT_HOUR} onChange={onChange && ((e) => onChange(Number(e.target.value)))}>
       {HOURS.map((h) => (
         <option key={h} value={h}>
           {clock(h)}
@@ -75,7 +72,7 @@ export function WebhookList({ path, projects }: { path: string; projects: Projec
     setBusy(true)
     void creating
       .run(async () => {
-        const digest_hour = toUtcHour(Number(f.get('digest') ?? 8))
+        const digest_hour = f.has('digest') ? localHourInUtc(Number(f.get('digest'))) : undefined
         const r = await api<{ id: number; secret: string }>('POST', path, { url, events, projects: pick ? [Number(pick)] : undefined, digest_hour })
         close()
         setOpen(r.id)
@@ -117,7 +114,7 @@ export function WebhookList({ path, projects }: { path: string; projects: Projec
               {h.events.includes('board.digest') && (
                 <label className="row" style={{ gap: 6 }}>
                   <small className="muted">{t('webhooks.digestAt')}</small>
-                  <HourPicker id={`hk-d-${h.id}`} value={toLocalHour(h.digest_hour)} onChange={(hour) => void run(() => api('PATCH', `${path}/${h.id}`, { digest_hour: toUtcHour(hour) }))} />
+                  <HourPicker id={`hk-d-${h.id}`} value={utcHourInLocal(h.digest_hour)} onChange={(hour) => void run(() => api('PATCH', `${path}/${h.id}`, { digest_hour: localHourInUtc(hour) }))} />
                 </label>
               )}
               <Switch label={t('webhooks.active')} on={h.active} onChange={(active) => void run(() => api('PATCH', `${path}/${h.id}`, { active }))} />
