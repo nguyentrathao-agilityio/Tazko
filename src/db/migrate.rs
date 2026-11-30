@@ -206,6 +206,11 @@ pub static TENANT: Migrations = Migrations {
             name: "0025_media_types.sql",
             sql: include_str!("../../migrations/tenant/0025_media_types.sql"),
         },
+        Migration {
+            version: 26,
+            name: "0026_card_numbers.sql",
+            sql: include_str!("../../migrations/tenant/0026_card_numbers.sql"),
+        },
     ],
 };
 
