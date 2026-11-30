@@ -40,6 +40,7 @@ pub fn routes() -> Router<AppState> {
             &p("/attachments/{attachment}"),
             get(download).delete(remove),
         )
+        .route(&p("/attachments/{attachment}/preview"), get(preview))
         .route(
             &p("/attachments/{attachment}/cover"),
             put(set_cover).delete(clear_cover),
@@ -500,6 +501,46 @@ async fn download(
     let image = found.mime.starts_with("image/");
     let inline = image && q.download.is_none();
     Ok(file_response(bytes, &found.mime, &found.name, inline))
+}
+
+const PREVIEW_POLICY: &str = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' https:; style-src 'unsafe-inline' https:; img-src data: blob: https:; font-src data: https:; media-src data: https:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'";
+
+async fn preview(
+    State(state): State<AppState>,
+    board: Board,
+    Path(params): Params,
+) -> Result<Response, ApiError> {
+    let attachment = path_id(&params, "attachment")?;
+    let id = board.id;
+    let found = board
+        .project
+        .db()
+        .read(move |c| Ok(find(c, id, attachment)?))
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let Some(hash) = found
+        .hash
+        .filter(|_| found.kind == "file" && found.mime == kind::HTML)
+    else {
+        return Err(ApiError::NotFound);
+    };
+    let dir = org_dir(&state, &board.project.company.slug);
+    let bytes = read_stored(&dir, &hash).await?;
+    let mut res = file_response(bytes, kind::HTML, &found.name, true);
+    let h = res.headers_mut();
+    h.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(PREVIEW_POLICY),
+    );
+    h.insert(
+        header::X_FRAME_OPTIONS,
+        HeaderValue::from_static("SAMEORIGIN"),
+    );
+    h.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    Ok(res)
 }
 
 pub fn file_response(bytes: Vec<u8>, mime: &str, name: &str, inline: bool) -> Response {

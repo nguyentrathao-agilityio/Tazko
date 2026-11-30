@@ -1072,6 +1072,27 @@
     background: #000;
   }
 
+  .pvh {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .pvh h2 {
+    flex: 1;
+    margin: 0;
+    font-size: 1rem;
+    overflow-wrap: anywhere;
+  }
+
+  .pvf {
+    width: min(960px, 86vw);
+    height: min(70vh, 720px);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: #fff;
+  }
+
   audio.atv {
     background: none;
     max-height: none;

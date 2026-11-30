@@ -32,7 +32,7 @@ tazko auth login --host https://<server>
 | `tazko auth` | login, logout, status, token |
 | `tazko project` | list, members |
 | `tazko board` | list, view (`--web` opens it in the browser) |
-| `tazko card` | list, view, create, move, done, comment, archive |
+| `tazko card` | list, view, create, move, done, comment, archive, attach |
 | `tazko my` | cards |
 | `tazko search "query"` | same operators as the app |
 | `tazko api METHOD /path` | any API endpoint, with `--data '{...}'` for a body |
@@ -40,6 +40,7 @@ tazko auth login --host https://<server>
 
 - Cards are written `BOARD/CARD`, for example `3/142`. Projects, boards, lists and labels can be given by id or by name.
 - `tazko card create --label Bug --label Frontend` adds labels from the board; an unknown label stops before the card is made.
+- `tazko card attach 3/142 report.html` attaches a file to card 142 on board 3. A web page can then be previewed in the card, in a sandbox that cannot see the viewer's account.
 - `tazko my cards --due overdue|today|week|none` keeps open cards that are late, due in the next 24 hours, due in the next 7 days, or have no due date. The server does the filtering (`GET /api/v1/me/cards?due=…`).
 - A token limited to some projects sees only its own projects' cards in `tazko my cards`.
 - `--company <slug>` picks the company; it defaults to `tazko config set company`, or your only company.

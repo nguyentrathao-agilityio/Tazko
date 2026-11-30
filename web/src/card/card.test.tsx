@@ -203,6 +203,21 @@ describe('card dialog', () => {
     expect(within(files).getByRole('link', { name: 'hero.png' }).getAttribute('href')).toBe('/api/v1/c/acme/boards/7/attachments/74')
   })
 
+  it('previews an attached web page only inside a sandboxed frame', async () => {
+    media = [{ id: 76, kind: 'file', name: 'report.html', size: 2000, url: null, image: false, type: 'text/html; charset=utf-8', created_at: 1_700_000_005 }]
+    role = 'observer'
+    open('/c/acme/b/7/c/21')
+    const dialog = await screen.findByRole('dialog', { name: 'Card' })
+    const files = await within(dialog).findByRole('region', { name: 'Attachments' })
+    fireEvent.click(within(files).getByRole('button', { name: 'Preview' }))
+    const preview = await screen.findByRole('dialog', { name: 'Preview of report.html' })
+    const frame = preview.querySelector('iframe')!
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts')
+    expect(frame.getAttribute('src')).toBe('/api/v1/c/acme/boards/7/attachments/76/preview')
+    expect(within(files).getByRole('link', { name: 'report.html' }).getAttribute('href')).toBe('/api/v1/c/acme/boards/7/attachments/76?download=1')
+    media = []
+  })
+
   it('plays attached videos in the card and allows larger videos', async () => {
     media = [{ id: 75, kind: 'file', name: 'demo.mp4', size: 30_000_000, url: null, image: false, type: 'video/mp4', created_at: 1_700_000_004 }]
     open('/c/acme/b/7/c/21')

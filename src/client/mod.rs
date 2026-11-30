@@ -130,6 +130,16 @@ impl Api {
     }
 
     fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Res<(u16, Value)> {
+        let payload = body.map(|b| ("application/json", b.to_string().into_bytes()));
+        self.call_with(method, path, payload)
+    }
+
+    fn call_with(
+        &self,
+        method: &str,
+        path: &str,
+        payload: Option<(&str, Vec<u8>)>,
+    ) -> Res<(u16, Value)> {
         let url = format!("{}{}", self.host, path);
         let mut req = ureq::http::Request::builder()
             .method(method)
@@ -139,10 +149,10 @@ impl Api {
             req = req.header("Authorization", format!("Bearer {t}"));
         }
 
-        let result = match body {
-            Some(b) => self.agent.run(
-                req.header("Content-Type", "application/json")
-                    .body(b.to_string())
+        let result = match payload {
+            Some((kind, bytes)) => self.agent.run(
+                req.header("Content-Type", kind)
+                    .body(bytes)
                     .map_err(|e| e.to_string())?,
             ),
             None => self.agent.run(req.body(()).map_err(|e| e.to_string())?),
@@ -162,7 +172,16 @@ impl Api {
     }
 
     fn send(&self, method: &str, path: &str, body: Option<&Value>) -> Res<Value> {
-        let (status, value) = self.call(method, path, body)?;
+        let answer = self.call(method, path, body)?;
+        Self::answer(answer)
+    }
+
+    fn upload(&self, path: &str, bytes: Vec<u8>) -> Res<Value> {
+        let answer = self.call_with("POST", path, Some(("application/octet-stream", bytes)))?;
+        Self::answer(answer)
+    }
+
+    fn answer((status, value): (u16, Value)) -> Res<Value> {
         match status {
             200..=299 => Ok(value),
             401 => Err(Fail::SignIn(
@@ -940,6 +959,22 @@ fn card(action: CardAction) -> Res<()> {
                 Some(&json!({})),
             )?;
             done_line(&out, &v, &format!("Archived {b}/{c}"))
+        }
+        CardAction::Attach { card, file, out } => {
+            let (api, base) = connect(&out)?;
+            let (b, c) = card_ref(&card)?;
+            let bytes =
+                std::fs::read(&file).map_err(|e| format!("cannot read {}: {e}", file.display()))?;
+            let name = file
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let query: String = form_urlencoded::byte_serialize(name.as_bytes()).collect();
+            let v = api.upload(
+                &format!("{base}/boards/{b}/cards/{c}/attachments?name={query}"),
+                bytes,
+            )?;
+            done_line(&out, &v, &format!("Attached {name} to {b}/{c}"))
         }
     }
 }

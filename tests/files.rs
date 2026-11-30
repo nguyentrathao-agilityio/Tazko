@@ -379,11 +379,11 @@ async fn a_file_renamed_to_look_like_an_image_is_refused() {
     assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
     assert!(msg.contains(".svg files cannot be uploaded"), "{msg}");
     let (_, msg) = error(
-        w.upload(&w.member, "page.html", b"<script>x</script>")
+        w.upload(&w.member, "page.xhtml", b"<script>x</script>")
             .await,
     )
     .await;
-    assert!(msg.contains(".html files cannot be uploaded"), "{msg}");
+    assert!(msg.contains(".xhtml files cannot be uploaded"), "{msg}");
     let (_, msg) = error(w.upload(&w.member, "tool.exe", b"MZ\x90\0").await).await;
     assert_eq!(msg, ".exe files cannot be uploaded");
     let (status, msg) = error(w.upload(&w.member, "empty.txt", b"").await).await;
@@ -715,4 +715,68 @@ async fn videos_have_their_own_limit_and_play_in_parts() {
         w.get(&w.outsider, &url).await.status(),
         StatusCode::NOT_FOUND
     );
+}
+
+#[tokio::test]
+async fn web_pages_download_as_files_and_preview_only_in_a_sandbox() {
+    let w = world().await;
+    let page =
+        b"<!doctype html><title>Report</title><script>document.title='x'</script><p>Hello</p>";
+    let res = w.upload(&w.member, "report.html", page).await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let id = body_json(res).await["id"].as_i64().unwrap();
+    let url = format!("{C}/boards/{}/attachments/{id}", w.board);
+
+    let download = w.get(&w.observer, &url).await;
+    assert_eq!(download.status(), StatusCode::OK);
+    let h = download.headers();
+    assert!(
+        h[header::CONTENT_DISPOSITION]
+            .to_str()
+            .unwrap()
+            .starts_with("attachment;")
+    );
+    assert!(
+        h[header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .unwrap()
+            .contains("sandbox")
+    );
+
+    let preview = w.get(&w.observer, &format!("{url}/preview")).await;
+    assert_eq!(preview.status(), StatusCode::OK);
+    let h = preview.headers().clone();
+    let policy = h[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
+    assert!(policy.starts_with("sandbox allow-scripts;"), "{policy}");
+    assert!(!policy.contains("allow-same-origin"), "{policy}");
+    assert!(policy.contains("connect-src 'none'"), "{policy}");
+    assert!(policy.contains("frame-ancestors 'self'"), "{policy}");
+    assert_eq!(h[header::X_FRAME_OPTIONS], "SAMEORIGIN");
+    assert_eq!(h["x-content-type-options"], "nosniff");
+    assert!(
+        h[header::CONTENT_TYPE]
+            .to_str()
+            .unwrap()
+            .starts_with("text/html")
+    );
+    assert_eq!(body_bytes(preview).await, page.to_vec());
+
+    assert_eq!(
+        w.get(&w.outsider, &format!("{url}/preview")).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    let res = w.upload(&w.member, "spec.pdf", PDF).await;
+    let pdf = body_json(res).await["id"].as_i64().unwrap();
+    assert_eq!(
+        w.get(
+            &w.member,
+            &format!("{C}/boards/{}/attachments/{pdf}/preview", w.board)
+        )
+        .await
+        .status(),
+        StatusCode::NOT_FOUND,
+        "only web pages have a preview"
+    );
+    let (status, _) = error(w.upload(&w.member, "fake.html", b"\0\x01\x02binary").await).await;
+    assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
 }
