@@ -747,6 +747,8 @@
   "cardNumber.copy": "Copy a link to this card by its number",
   "cardNumber.copied": "Link to card #{number} copied",
   "cardNumber.missing": "No card #{number}",
+  "cardNumber.failed": "Could not open that card",
+  "cardNumber.failedBody": "Check your connection and try again.",
   "cardNumber.missingBody": "It may be on a board you cannot see, or it was deleted.",
   "attach.title": "Attachments",
   "attach.none": "Nothing attached yet.",

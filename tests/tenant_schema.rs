@@ -90,7 +90,7 @@ fn cards_made_before_numbering_get_numbers_in_creation_order() {
     use tazko::db::Migrations;
     let dir = tempfile::tempdir().unwrap();
     let mut conn = open_connection(&dir.path().join("tazko.db")).unwrap();
-    let before = TENANT.list.len() - 1;
+    let before = TENANT.list.iter().position(|m| m.version == 26).unwrap();
     let older = Box::leak(Box::new(Migrations {
         folder: TENANT.folder,
         list: &TENANT.list[..before],

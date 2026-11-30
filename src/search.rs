@@ -124,12 +124,9 @@ pub fn routes() -> Router<AppState> {
 async fn by_number(
     State(state): State<AppState>,
     company: Company,
-    axum::extract::Path(params): axum::extract::Path<std::collections::HashMap<String, String>>,
+    axum::extract::Path(raw): axum::extract::Path<String>,
 ) -> Result<Json<Value>, ApiError> {
-    let number: i64 = params
-        .get("number")
-        .and_then(|n| n.trim_start_matches('#').parse().ok())
-        .ok_or(ApiError::NotFound)?;
+    let number: i64 = raw.parse().map_err(|_| ApiError::NotFound)?;
     crate::projects::sync_person(&state, &company).await?;
     let user = company.user.0.user_id;
     let found = company
@@ -141,7 +138,7 @@ async fn by_number(
                      JOIN boards b ON b.id = k.board_id
                      JOIN projects pr ON pr.id = b.project_id
                      JOIN project_members pm ON pm.project_id = pr.id AND pm.user_id = ?2
-                     WHERE k.number = ?1 AND pr.deleted_at IS NULL AND {VISIBLE}"
+                     WHERE k.number = ?1 AND pr.deleted_at IS NULL AND pr.archived_at IS NULL AND {VISIBLE}"
                 ),
                 rusqlite::params![number, user],
                 |r| Ok(json!({ "card": r.get::<_, i64>(0)?, "board": r.get::<_, i64>(1)? })),

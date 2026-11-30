@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { api } from '@/http'
 import { t } from '@/i18n'
+import { cardNumberRoute } from '@/paths'
 import { appendAfter } from '@/board/order'
 import { anchorOf, type Anchor } from '@/ui/anchor'
 import { Icon } from '@/ui/Icon'
@@ -68,7 +69,7 @@ export function CardDialog({
   const vote = useVote(run)
   const toast = useToast()
   const copyNumberLink = (number: number) => {
-    const url = `${window.location.origin}${link.replace(/\/b\/\d+\/c\/\d+$/, `/n/${number}`)}`
+    const url = `${window.location.origin}${cardNumberRoute(link.split('/')[2], number)}`
     void navigator.clipboard?.writeText(url).then(
       () => toast(t('cardNumber.copied', { number })),
       () => toast(url),

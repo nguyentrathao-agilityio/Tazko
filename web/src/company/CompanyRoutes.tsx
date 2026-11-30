@@ -18,7 +18,7 @@ import { SearchHost } from '@/search/Search'
 import { SettingsPage, type SettingsTab } from '@/settings/SettingsPage'
 import { MeContext } from '@/ui/meContext'
 import { cardNumberApi, cardRoute, companyRoute } from '@/paths'
-import { api } from '@/http'
+import { api, HttpError } from '@/http'
 
 function Centered({ title, body, children }: { title: string; body: string; children?: ReactNode }) {
   return (
@@ -31,22 +31,22 @@ function Centered({ title, body, children }: { title: string; body: string; chil
 }
 
 function ByNumber({ slug, number, go }: { slug: string; number: number; go: Go }) {
-  const [missing, setMissing] = useState(false)
+  const [failed, setFailed] = useState<'missing' | 'error' | null>(null)
 
   useEffect(() => {
     let live = true
     api<{ board: number; card: number }>('GET', cardNumberApi(slug, number)).then(
       (hit) => live && go(cardRoute(slug, hit.board, hit.card), true),
-      () => live && setMissing(true),
+      (e: unknown) => live && setFailed(e instanceof HttpError && e.status === 404 ? 'missing' : 'error'),
     )
     return () => {
       live = false
     }
   }, [slug, number, go])
 
-  if (!missing) return null
+  if (!failed) return null
   return (
-    <Centered title={t('cardNumber.missing', { number })} body={t('cardNumber.missingBody')}>
+    <Centered title={failed === 'missing' ? t('cardNumber.missing', { number }) : t('cardNumber.failed')} body={failed === 'missing' ? t('cardNumber.missingBody') : t('cardNumber.failedBody')}>
       <Link to={companyRoute(slug)} go={go} className="btn">
         {t('missingCompany.back')}
       </Link>
