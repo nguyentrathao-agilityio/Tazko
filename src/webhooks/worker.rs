@@ -63,6 +63,10 @@ pub async fn run_company(state: &AppState, slug: &str, db: &Database) {
         eprintln!("tazko: webhook queue failed for {slug}: {e:?}");
     }
 
+    if let Err(e) = super::digest::send_due(state, slug, db).await {
+        eprintln!("tazko: webhook summary failed for {slug}: {e:?}");
+    }
+
     for _ in 0..DRAIN_ROUNDS {
         match deliver_due(state, slug, db, now()).await {
             Ok(n) if n as i64 == SEND_BATCH => continue,

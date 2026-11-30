@@ -575,3 +575,82 @@ async fn owners_can_rotate_a_signing_secret_and_the_old_one_stops_verifying() {
         .await;
     assert_eq!(rotations, 1);
 }
+
+#[tokio::test]
+async fn a_daily_summary_lists_each_visible_board_once_a_day() {
+    let w = world("TAZKO_WEBHOOKS_ALLOW_LOCAL=1\n").await;
+    let (rx, url) = Receiver::start().await;
+    let made = call(
+        &w.app,
+        &w.boss,
+        Method::POST,
+        &format!("{C}/webhooks"),
+        Some(json!({ "url": url, "events": ["board.digest"], "digest_hour": 25 })),
+    )
+    .await;
+    assert_eq!(made.status(), StatusCode::BAD_REQUEST);
+    let made = call(
+        &w.app,
+        &w.boss,
+        Method::POST,
+        &format!("{C}/webhooks"),
+        Some(json!({ "url": url, "events": ["board.digest"], "digest_hour": 7 })),
+    )
+    .await;
+    assert_eq!(made.status(), StatusCode::CREATED);
+    let late = card(&w.app, &w.boss, w.open, "Late").await;
+    let shipped = card(&w.app, &w.boss, w.open, "Shipped").await;
+    card(&w.app, &w.dev, w.secret, "Hidden").await;
+    req(
+        &w.app,
+        &w.boss,
+        Method::PATCH,
+        &format!("{C}/boards/{}/cards/{shipped}", w.open),
+        Some(json!({ "done": true })),
+    )
+    .await;
+    let at = tazko::session::now();
+    let db = w.app.state.dbs.tenant(SLUG).unwrap();
+    db.write(move |c| {
+        c.execute(
+            "UPDATE cards SET due_at = ?2 WHERE id = ?1",
+            [late, at - 3600],
+        )?;
+        c.execute(
+            "UPDATE webhooks SET created_at = created_at - 3 * 86400",
+            [],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+
+    let boss = w.boss.id;
+    let queue = |when: i64| {
+        let db = db.clone();
+        async move {
+            db.write(move |c| Ok(tazko::webhooks::digest::queue(c, SLUG, &[boss], when)?))
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(queue(at).await, 1, "only the board the owner can see");
+    assert_eq!(queue(at + 60).await, 0, "once per day");
+    assert_eq!(
+        queue(tazko::webhooks::digest::last_slot(at, 7) + 86_400).await,
+        1,
+        "again the next day"
+    );
+
+    tick(&w, at).await;
+    let bodies = rx.bodies();
+    let first = &bodies[0];
+    assert_eq!(first["event"], "board.digest");
+    assert_eq!(first["board"]["id"], w.open);
+    assert_eq!(first["project"]["id"], w.project);
+    assert_eq!(first["overdue"]["count"], 1);
+    assert_eq!(first["overdue"]["cards"][0]["title"], "Late");
+    assert_eq!(first["completed"]["cards"][0]["id"], shipped);
+    assert_eq!(first["created"]["count"], 2);
+    assert_eq!(first["due_soon"]["count"], 0);
+}

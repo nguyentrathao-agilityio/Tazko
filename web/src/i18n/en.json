@@ -1164,6 +1164,8 @@
   "webhooks.allMyProjects": "All my projects",
   "webhooks.allProjects": "all my projects",
   "webhooks.projectsHint": "Events come only from projects you belong to and boards you can see.",
+  "webhooks.digestHour": "Daily summary time",
+  "webhooks.digestHint": "For board.digest: one summary per board each day at this time (your time zone).",
   "webhooks.events": "Events",
   "webhooks.pickEvent": "Choose at least one event",
   "webhooks.made": "Webhook added",

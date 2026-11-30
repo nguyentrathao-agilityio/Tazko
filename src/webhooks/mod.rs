@@ -1,3 +1,4 @@
+pub mod digest;
 pub mod guard;
 pub mod worker;
 
@@ -31,6 +32,7 @@ pub const EVENTS: &[&str] = &[
     "comment.created",
     "member.added",
     "board.created",
+    "board.digest",
 ];
 
 const LOG_LIMIT: i64 = 50;
@@ -76,7 +78,7 @@ pub(crate) fn parse_list<T: serde::de::DeserializeOwned>(raw: Option<String>) ->
 
 const HOOK_SELECT: &str = "SELECT w.id, w.url, w.events, w.projects, w.active, w.created_at,
         coalesce(nullif(p.name, ''), p.email),
-        d.status, d.response_code, coalesce(d.finished_at, d.created_at)
+        d.status, d.response_code, coalesce(d.finished_at, d.created_at), w.digest_hour
      FROM webhooks w
      LEFT JOIN people p ON p.id = w.created_by
      LEFT JOIN webhook_deliveries d ON d.id = (SELECT max(x.id) FROM webhook_deliveries x WHERE x.webhook_id = w.id AND x.attempts > 0)";
@@ -108,6 +110,7 @@ fn hooks(c: &Connection, only: Option<i64>) -> rusqlite::Result<Vec<Value>> {
                 "code": r.get::<_, Option<i64>>(8)?,
                 "at": r.get::<_, Option<i64>>(9)?,
             },
+            "digest_hour": r.get::<_, i64>(10)?,
         }))
     })?
     .collect()
@@ -145,6 +148,12 @@ struct NewHook {
     url: String,
     events: Vec<String>,
     projects: Option<Vec<i64>>,
+    #[serde(default = "default_digest_hour")]
+    digest_hour: i64,
+}
+
+fn default_digest_hour() -> i64 {
+    1
 }
 
 async fn create(
@@ -174,6 +183,10 @@ async fn create(
         return Err(bad(&format!("{e} is not a webhook event")));
     }
 
+    if !(0..24).contains(&body.digest_hour) {
+        return Err(bad("the summary hour must be from 0 to 23"));
+    }
+
     if body.projects.as_ref().is_some_and(Vec::is_empty) {
         return Err(bad(
             "choose at least one project, or leave the list out for all",
@@ -189,6 +202,7 @@ async fn create(
     let events_json = json!(events).to_string();
     let projects_json = projects.as_ref().map(|p| json!(p).to_string());
     let stored = salt.clone();
+    let digest_hour = body.digest_hour;
     let (hook, id) = co
         .db
         .write(move |c| {
@@ -200,8 +214,8 @@ async fn create(
                 }
             }
             tx.execute(
-                "INSERT INTO webhooks (url, events, projects, salt, created_by) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![url, events_json, projects_json, stored, by],
+                "INSERT INTO webhooks (url, events, projects, salt, created_by, digest_hour) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![url, events_json, projects_json, stored, by, digest_hour],
             )?;
             let id = tx.last_insert_rowid();
             worker::restart_cursor(&tx, id)?;

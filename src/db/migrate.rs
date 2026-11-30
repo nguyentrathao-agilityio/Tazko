@@ -221,6 +221,11 @@ pub static TENANT: Migrations = Migrations {
             name: "0028_inbound_hooks.sql",
             sql: include_str!("../../migrations/tenant/0028_inbound_hooks.sql"),
         },
+        Migration {
+            version: 29,
+            name: "0029_webhook_digest.sql",
+            sql: include_str!("../../migrations/tenant/0029_webhook_digest.sql"),
+        },
     ],
 };
 

@@ -18,6 +18,10 @@ const PICKED = new Set(['card.created', 'card.moved'])
 
 const PILL = { paused: '', healthy: 'ok', failing: 'bad' } as const
 
+const HOURS = Array.from({ length: 24 }, (_, h) => h)
+
+const toUtcHour = (local: number) => (((local + new Date().getTimezoneOffset() / 60) % 24) + 24) % 24
+
 export function WebhookList({ path, projects }: { path: string; projects: Project[] }) {
   const { data, error: loadError, reload } = useLoad(() => api<{ webhooks: Webhook[]; events: string[] }>('GET', path), path)
   const { error, run } = useRun(reload)
@@ -51,7 +55,8 @@ export function WebhookList({ path, projects }: { path: string; projects: Projec
     setBusy(true)
     void creating
       .run(async () => {
-        const r = await api<{ id: number; secret: string }>('POST', path, { url, events, projects: pick ? [Number(pick)] : undefined })
+        const digest_hour = Math.floor(toUtcHour(Number(f.get('digest') ?? 8)))
+        const r = await api<{ id: number; secret: string }>('POST', path, { url, events, projects: pick ? [Number(pick)] : undefined, digest_hour })
         setMaking(false)
         setOpen(r.id)
         setSecret(r.secret)
@@ -128,6 +133,17 @@ export function WebhookList({ path, projects }: { path: string; projects: Projec
                 </label>
               ))}
             </fieldset>
+            <div className="field">
+              <label htmlFor="hk-d">{t('webhooks.digestHour')}</label>
+              <select id="hk-d" name="digest" defaultValue={8}>
+                {HOURS.map((h) => (
+                  <option key={h} value={h}>
+                    {`${String(h).padStart(2, '0')}:00`}
+                  </option>
+                ))}
+              </select>
+              <small className="hint">{t('webhooks.digestHint')}</small>
+            </div>
             <ErrorNote message={creating.error} />
             <div className="acts">
               <button type="button" className="btn" onClick={close}>

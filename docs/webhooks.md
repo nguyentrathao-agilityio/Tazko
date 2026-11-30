@@ -22,6 +22,7 @@ Company owners add webhooks under **Integrations → Webhooks**. Tazko then send
 | `comment.created` | Someone comments on a card |
 | `member.added` | Someone is added to a project, accepts a project invite or is made a project owner |
 | `board.created` | A board is made |
+| `board.digest` | Once a day at the chosen hour: a summary of each board with something to report (one delivery per board) |
 | `ping` | **Send test event** was clicked |
 
 ## The message
@@ -56,7 +57,7 @@ Tazko-Signature: t=1763600000,v1=5f0c…e2
 }
 ```
 
-Extra fields by event: `card.updated` has `changed` (the names of the fields that changed), `card.moved` has `from_list`, `comment.created` has `comment` (`id`, `body`, `created_at`), `member.added` has `member` and `role`. Times are Unix seconds.
+Extra fields by event: `board.digest` has `period` (`from`, `to`) and four sections, `due_soon` (open cards due in the next 24 hours), `overdue` (open cards past their due date), `completed` (cards marked done in the last 24 hours) and `created` (cards added in the last 24 hours). Each section is `{ "count": n, "cards": [{ "id", "title", "list", "due_at" }] }` with at most 20 cards; `count` stops at 200. Boards with nothing in any section are skipped, and so are closed boards and archived projects. The hour is chosen when the webhook is added (stored as a UTC hour, `digest_hour`, default 01:00 UTC); a webhook added after today's hour sends its first summary tomorrow. `card.updated` has `changed` (the names of the fields that changed), `card.moved` has `from_list`, `comment.created` has `comment` (`id`, `body`, `created_at`), `member.added` has `member` and `role`. Times are Unix seconds.
 
 Tazko waits 10 seconds for an answer and does not follow redirects. Any `2xx` answer counts as delivered.
 
