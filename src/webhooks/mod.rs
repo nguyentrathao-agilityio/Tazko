@@ -231,7 +231,8 @@ async fn create(
 
 #[derive(Deserialize)]
 struct HookChange {
-    active: bool,
+    active: Option<bool>,
+    digest_hour: Option<i64>,
 }
 
 async fn update(
@@ -242,6 +243,10 @@ async fn update(
 ) -> Result<StatusCode, ApiError> {
     owner.writing(&headers)?;
     let hook = path_id(&params, "hook")?;
+    if body.digest_hour.is_some_and(|h| !(0..24).contains(&h)) {
+        return Err(bad("the summary hour must be from 0 to 23"));
+    }
+
     let found = owner
         .0
         .db
@@ -252,14 +257,22 @@ async fn update(
                     r.get(0)
                 })
                 .optional()?;
-            if active.is_some_and(|a| a != body.active) {
+            let turning = body.active.filter(|on| active.is_some_and(|a| a != *on));
+            if let Some(on) = turning {
                 tx.execute(
                     "UPDATE webhooks SET active = ?2 WHERE id = ?1",
-                    params![hook, body.active],
+                    params![hook, on],
                 )?;
-                if body.active {
+                if on {
                     worker::restart_cursor(&tx, hook)?;
                 }
+            }
+
+            if turning == Some(true) || body.digest_hour.is_some() {
+                tx.execute(
+                    "UPDATE webhooks SET digest_hour = coalesce(?2, digest_hour), digest_sent_at = ?3 WHERE id = ?1",
+                    params![hook, body.digest_hour, now()],
+                )?;
             }
 
             tx.commit()?;

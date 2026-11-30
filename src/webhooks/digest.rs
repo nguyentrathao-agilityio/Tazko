@@ -1,4 +1,7 @@
-use rusqlite::{Connection, params};
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+
+use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 
 use super::worker::owners;
@@ -20,13 +23,12 @@ struct Due {
     id: i64,
     projects: Option<Vec<i64>>,
     owner: i64,
+    since: i64,
 }
 
 pub async fn send_due(state: &AppState, slug: &str, db: &Database) -> DbResult<usize> {
     let at = now();
-    let waiting: bool = db
-        .read(move |c| Ok(!due_hooks(c, at, None)?.is_empty()))
-        .await?;
+    let waiting: bool = db.read(move |c| Ok(!due_hooks(c, at)?.is_empty())).await?;
     if !waiting {
         return Ok(0);
     }
@@ -42,7 +44,7 @@ pub async fn send_due(state: &AppState, slug: &str, db: &Database) -> DbResult<u
     .await
 }
 
-fn due_hooks(c: &Connection, at: i64, owners: Option<&[i64]>) -> rusqlite::Result<Vec<Due>> {
+fn due_hooks(c: &Connection, at: i64) -> rusqlite::Result<Vec<Due>> {
     let mut stmt = c.prepare(
         "SELECT id, events, projects, created_by, digest_hour, coalesce(digest_sent_at, created_at)
          FROM webhooks WHERE active = 1",
@@ -57,28 +59,26 @@ fn due_hooks(c: &Connection, at: i64, owners: Option<&[i64]>) -> rusqlite::Resul
                     id: r.get(0)?,
                     projects: super::parse_list(r.get(2)?),
                     owner: r.get(3)?,
+                    since: r.get::<_, i64>(5)?.max(at - DAY),
                 },
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(rows
         .into_iter()
-        .filter(|(events, hour, last, hook)| {
-            events.iter().any(|e| e == EVENT)
-                && *last < last_slot(at, *hour)
-                && owners.is_none_or(|o| o.contains(&hook.owner))
+        .filter(|(events, hour, last, _)| {
+            events.iter().any(|e| e == EVENT) && *last < last_slot(at, *hour)
         })
         .map(|(_, _, _, hook)| hook)
         .collect())
 }
 
 pub fn queue(c: &Connection, slug: &str, owners: &[i64], at: i64) -> rusqlite::Result<usize> {
-    let hooks = due_hooks(c, at, Some(owners))?;
+    let hooks = due_hooks(c, at)?;
     if hooks.is_empty() {
         return Ok(0);
     }
 
-    let since = at - DAY;
     let mut stmt = c.prepare(
         "SELECT b.id, b.name, p.id, p.name FROM boards b JOIN projects p ON p.id = b.project_id
          WHERE b.closed_at IS NULL AND p.deleted_at IS NULL AND p.archived_at IS NULL ORDER BY p.id, b.id",
@@ -93,26 +93,32 @@ pub fn queue(c: &Connection, slug: &str, owners: &[i64], at: i64) -> rusqlite::R
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
+    let mut summaries: HashMap<(i64, i64), Option<Value>> = HashMap::new();
     let mut made = 0;
     for hook in &hooks {
-        for (board, board_name, project, project_name) in &boards {
+        let owned = owners.contains(&hook.owner);
+        for (board, board_name, project, project_name) in boards.iter().filter(|_| owned) {
             if hook.projects.as_ref().is_some_and(|p| !p.contains(project))
                 || !crate::realtime::allowed(c, *board, hook.owner)?
             {
                 continue;
             }
 
-            let Some(body) = summary(c, *board, at, since)? else {
+            let key = (*board, hook.since);
+            let found = match summaries.entry(key) {
+                Entry::Occupied(e) => e.get().clone(),
+                Entry::Vacant(v) => v.insert(summary(c, *board, at, hook.since)?).clone(),
+            };
+            let Some(mut body) = found else {
                 continue;
             };
-            let mut body = body;
             body["event"] = json!(EVENT);
             body["company"] = json!(slug);
             body["created_at"] = json!(at);
             body["actor"] = Value::Null;
             body["project"] = json!({ "id": project, "name": project_name });
             body["board"] = json!({ "id": board, "name": board_name });
-            body["period"] = json!({ "from": since, "to": at });
+            body["period"] = json!({ "from": hook.since, "to": at });
             c.execute(
                 "INSERT INTO webhook_deliveries (webhook_id, event, payload) VALUES (?1, ?2, ?3)",
                 params![hook.id, EVENT, body.to_string()],
@@ -150,15 +156,24 @@ fn section(c: &Connection, filter: &str, order: &str, args: &[i64]) -> rusqlite:
 }
 
 fn summary(c: &Connection, board: i64, at: i64, since: i64) -> rusqlite::Result<Option<Value>> {
+    let before: i64 = c
+        .query_row(
+            "SELECT id FROM events WHERE created_at < ?1 ORDER BY id DESC LIMIT 1",
+            [since],
+            |r| r.get(0),
+        )
+        .optional()?
+        .unwrap_or(0);
     let body = json!({
         "due_soon": section(c, "k.done = 0 AND k.due_at >= ?2 AND k.due_at < ?2 + 86400", "k.due_at, k.id", &[board, at])?,
         "overdue": section(c, "k.done = 0 AND k.due_at < ?2", "k.due_at, k.id", &[board, at])?,
         "completed": section(
             c,
-            "k.id IN (SELECT card_id FROM events WHERE board_id = ?1 AND created_at >= ?2
-                      AND (type = 'card_repeated' OR (type IN ('card_done', 'card_updated') AND json_extract(payload, '$.done') = 1)))",
+            "k.id IN (SELECT card_id FROM events WHERE board_id = ?1 AND id > ?2
+                      AND (type = 'card_repeated'
+                           OR (k.done = 1 AND type IN ('card_done', 'card_updated') AND json_extract(payload, '$.done') = 1)))",
             "k.id",
-            &[board, since],
+            &[board, before],
         )?,
         "created": section(c, "k.created_at >= ?2", "k.id", &[board, since])?,
     });

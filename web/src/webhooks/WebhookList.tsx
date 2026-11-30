@@ -20,7 +20,25 @@ const PILL = { paused: '', healthy: 'ok', failing: 'bad' } as const
 
 const HOURS = Array.from({ length: 24 }, (_, h) => h)
 
-const toUtcHour = (local: number) => (((local + new Date().getTimezoneOffset() / 60) % 24) + 24) % 24
+const shift = () => Math.round(new Date().getTimezoneOffset() / 60)
+
+const toUtcHour = (local: number) => (((local + shift()) % 24) + 24) % 24
+
+const toLocalHour = (utc: number) => (((utc - shift()) % 24) + 24) % 24
+
+const clock = (h: number) => `${String(h).padStart(2, '0')}:00`
+
+function HourPicker({ id, value, onChange }: { id: string; value?: number; onChange?: (hour: number) => void }) {
+  return (
+    <select id={id} name="digest" defaultValue={value ?? 8} onChange={onChange && ((e) => onChange(Number(e.target.value)))}>
+      {HOURS.map((h) => (
+        <option key={h} value={h}>
+          {clock(h)}
+        </option>
+      ))}
+    </select>
+  )
+}
 
 export function WebhookList({ path, projects }: { path: string; projects: Project[] }) {
   const { data, error: loadError, reload } = useLoad(() => api<{ webhooks: Webhook[]; events: string[] }>('GET', path), path)
@@ -30,8 +48,10 @@ export function WebhookList({ path, projects }: { path: string; projects: Projec
   const [busy, setBusy] = useState(false)
   const [secret, setSecret] = useState<string | null>(null)
   const [open, setOpen] = useState<number | null>(null)
+  const [digest, setDigest] = useState(false)
   const close = () => {
     setMaking(false)
+    setDigest(false)
     creating.setError(null)
   }
 
@@ -55,9 +75,9 @@ export function WebhookList({ path, projects }: { path: string; projects: Projec
     setBusy(true)
     void creating
       .run(async () => {
-        const digest_hour = Math.floor(toUtcHour(Number(f.get('digest') ?? 8)))
+        const digest_hour = toUtcHour(Number(f.get('digest') ?? 8))
         const r = await api<{ id: number; secret: string }>('POST', path, { url, events, projects: pick ? [Number(pick)] : undefined, digest_hour })
-        setMaking(false)
+        close()
         setOpen(r.id)
         setSecret(r.secret)
       })
@@ -94,6 +114,12 @@ export function WebhookList({ path, projects }: { path: string; projects: Projec
                   })}
                 </small>
               </div>
+              {h.events.includes('board.digest') && (
+                <label className="row" style={{ gap: 6 }}>
+                  <small className="muted">{t('webhooks.digestAt')}</small>
+                  <HourPicker id={`hk-d-${h.id}`} value={toLocalHour(h.digest_hour)} onChange={(hour) => void run(() => api('PATCH', `${path}/${h.id}`, { digest_hour: toUtcHour(hour) }))} />
+                </label>
+              )}
               <Switch label={t('webhooks.active')} on={h.active} onChange={(active) => void run(() => api('PATCH', `${path}/${h.id}`, { active }))} />
               <button type="button" className="btn sm" aria-expanded={open === h.id} onClick={() => setOpen(open === h.id ? null : h.id)}>
                 {t(open === h.id ? 'webhooks.hide' : 'webhooks.deliveries')}
@@ -128,22 +154,18 @@ export function WebhookList({ path, projects }: { path: string; projects: Projec
               <legend>{t('webhooks.events')}</legend>
               {data.events.map((e) => (
                 <label className="opt" key={e}>
-                  <input type="checkbox" name="events" value={e} defaultChecked={PICKED.has(e)} />
+                  <input type="checkbox" name="events" value={e} defaultChecked={PICKED.has(e)} onChange={e === 'board.digest' ? (ev) => setDigest(ev.target.checked) : undefined} />
                   <span className="mono">{e}</span>
                 </label>
               ))}
             </fieldset>
-            <div className="field">
-              <label htmlFor="hk-d">{t('webhooks.digestHour')}</label>
-              <select id="hk-d" name="digest" defaultValue={8}>
-                {HOURS.map((h) => (
-                  <option key={h} value={h}>
-                    {`${String(h).padStart(2, '0')}:00`}
-                  </option>
-                ))}
-              </select>
-              <small className="hint">{t('webhooks.digestHint')}</small>
-            </div>
+            {digest && (
+              <div className="field">
+                <label htmlFor="hk-d">{t('webhooks.digestHour')}</label>
+                <HourPicker id="hk-d" />
+                <small className="hint">{t('webhooks.digestHint')}</small>
+              </div>
+            )}
             <ErrorNote message={creating.error} />
             <div className="acts">
               <button type="button" className="btn" onClick={close}>

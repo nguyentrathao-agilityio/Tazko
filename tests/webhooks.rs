@@ -609,7 +609,7 @@ async fn a_daily_summary_lists_each_visible_board_once_a_day() {
         Some(json!({ "done": true })),
     )
     .await;
-    let at = tazko::session::now();
+    let at = tazko::webhooks::digest::last_slot(tazko::session::now(), 7) + 600;
     let db = w.app.state.dbs.tenant(SLUG).unwrap();
     db.write(move |c| {
         c.execute(
@@ -639,7 +639,19 @@ async fn a_daily_summary_lists_each_visible_board_once_a_day() {
     assert_eq!(
         queue(tazko::webhooks::digest::last_slot(at, 7) + 86_400).await,
         1,
-        "again the next day"
+        "again the next day while the card is still overdue"
+    );
+
+    let later = tazko::webhooks::digest::last_slot(at, 7) + 2 * 86_400;
+    assert_eq!(
+        queue_for(&db, &[], later).await,
+        0,
+        "nothing for a maker who is no longer an owner"
+    );
+    assert_eq!(
+        queue(later).await,
+        0,
+        "and the day is marked done, so the worker does not retry it every tick"
     );
 
     tick(&w, at).await;
@@ -653,4 +665,11 @@ async fn a_daily_summary_lists_each_visible_board_once_a_day() {
     assert_eq!(first["completed"]["cards"][0]["id"], shipped);
     assert_eq!(first["created"]["count"], 2);
     assert_eq!(first["due_soon"]["count"], 0);
+}
+
+async fn queue_for(db: &tazko::db::Database, owners: &[i64], at: i64) -> usize {
+    let owners = owners.to_vec();
+    db.write(move |c| Ok(tazko::webhooks::digest::queue(c, SLUG, &owners, at)?))
+        .await
+        .unwrap()
 }
