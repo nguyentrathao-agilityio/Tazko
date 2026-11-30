@@ -101,6 +101,8 @@ Milestones are lists. Each one ships something usable. The dashed column is what
 - Timeline, calendar
 - Map view
 
+Allowed exception: built-in integrations (incoming webhooks per board, GitHub/GitLab including self-hosted, Slack notifications) and fixed rules tied to them (e.g. MR merged → move card to a list). Still not building a general automation builder or a plugin system.
+
 ## Decisions
 
 | Topic             | Decision                                                                                                                                                                                                                                                                                                                          | Source                        |
@@ -561,6 +563,7 @@ Tazko is an original work. These rules apply to every file, commit and message t
 #### No other products by name
 
 - Never name any other product, vendor or competitor in code, comments, identifiers, strings, tests, fixtures, sample data, documentation, commit messages, branch names, package names or UI text.
+- Exception: GitHub, GitLab, Slack, Sentry and Read AI may be named only in integration code (src/integrations/ and its tests), the integration settings screens, and integration docs under docs/.
 - The importer reads "a board export file"; describe its format by its fields, not by a product.
 - If something seems to need a comparison with another product, ask the owner.
 
