@@ -2,10 +2,10 @@ import { EmailInviteOption } from '@/invite/EmailInviteOption'
 import { invitedMessage, wantsEmail, type InviteResult } from '@/invite/invite'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import type { Company } from '@/api'
-import { api } from '@/http'
+import { api, errorMessage } from '@/http'
 import { t } from '@/i18n'
 import { appendAfter } from '@/board/order'
-import { boardApiOf, boardRoute, cardRoute, cardRouteUnder, companyRoute, projectApi, projectRoute } from '@/paths'
+import { boardApiOf, boardRoute, cardRoute, cardRouteUnder, companyRoute, projectApi, projectRoute, undoApi } from '@/paths'
 import { Icon } from '@/ui/Icon'
 import { Link, type Go } from '@/ui/Link'
 import { displayName } from '@/ui/names'
@@ -180,6 +180,26 @@ export function BoardPage({ company, id, cardId, me, go, view = 'board' }: { com
   }
 
   useEffect(() => clearPicked(), [view])
+
+  const canEdit = Boolean(board?.can.edit)
+  useEffect(() => {
+    if (!canEdit) return
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.repeat || e.code !== 'KeyZ') return
+      const el = e.target as HTMLElement | null
+      if (el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName))) return
+      e.preventDefault()
+      void api<{ title: string }>('POST', undoApi(company.slug), { board: id }).then(
+        (r) => {
+          toast(t('undo.done', { title: r.title }))
+          reload()
+        },
+        (err: unknown) => toast(errorMessage(err)),
+      )
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [canEdit, company.slug, id, toast, reload])
 
   const keys = useBoardKeys({
     lists: view === 'board' ? shownLists : [],

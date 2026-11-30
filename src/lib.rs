@@ -29,5 +29,6 @@ pub mod settings;
 pub mod state;
 pub mod templates;
 pub mod tenant;
+pub mod undo;
 pub mod web;
 pub mod webhooks;
