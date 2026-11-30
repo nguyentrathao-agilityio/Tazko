@@ -121,24 +121,7 @@ fn managing(board: &Board) -> Result<(), ApiError> {
 }
 
 async fn audit(state: &AppState, by: i64, org: i64, action: &'static str, name: String, hook: i64) {
-    let wrote = state
-        .dbs
-        .control()
-        .write(move |c| {
-            crate::admin::audit::record(
-                c,
-                Some(by),
-                action,
-                Some(org),
-                &name,
-                json!({ "hook": hook }),
-            )?;
-            Ok(())
-        })
-        .await;
-    if let Err(e) = wrote {
-        eprintln!("tazko: cannot write the audit entry {action} for hook {hook}: {e}");
-    }
+    crate::admin::audit::record_later(state, by, org, action, name, json!({ "hook": hook })).await;
 }
 
 async fn list(board: Board) -> Result<Json<Value>, ApiError> {

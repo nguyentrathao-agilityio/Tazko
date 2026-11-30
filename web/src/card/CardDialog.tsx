@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type Reac
 import { api } from '@/http'
 import { t } from '@/i18n'
 import { cardNumberRoute } from '@/paths'
+import { ChangePreviews } from '@/integrations/ChangePreviews'
 import { appendAfter } from '@/board/order'
 import { anchorOf, type Anchor } from '@/ui/anchor'
 import { Icon } from '@/ui/Icon'
@@ -328,6 +329,7 @@ export function CardDialog({
               ) : (
                 <div className="desc empty">{t('boardMenu.noDescription')}</div>
               )}
+              {card.description && !editingDesc && <ChangePreviews cardPath={path} description={card.description} />}
             </section>
             <FieldsSection defs={board.fields ?? []} values={card.fields ?? {}} edit={edit} path={path} run={run} />
             {card.checklists.map((k, i) => (

@@ -549,7 +549,7 @@ pub async fn deliver_due(state: &AppState, slug: &str, db: &Database, at: i64) -
     Ok(count)
 }
 
-fn agent(allow_local: bool) -> ureq::Agent {
+pub(crate) fn agent(allow_local: bool) -> ureq::Agent {
     static AGENTS: OnceLock<[ureq::Agent; 2]> = OnceLock::new();
     let agents = AGENTS.get_or_init(|| {
         let _ = rustls::crypto::ring::default_provider().install_default();

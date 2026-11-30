@@ -63,6 +63,7 @@ pub struct Settings {
     pub smtp: Option<Smtp>,
     pub webhooks_allow_local: bool,
     pub client_ip_header: String,
+    pub git_hosts: Vec<String>,
     pub source: Option<PathBuf>,
 }
 
@@ -217,6 +218,19 @@ pub fn from_map(map: &BTreeMap<String, String>) -> Result<Settings, ConfigError>
             .push("TAZKO_CLIENT_IP_HEADER must be a header name such as x-forwarded-for".into());
     }
 
+    let git_hosts: Vec<String> = get("TAZKO_GIT_HOSTS")
+        .unwrap_or("")
+        .split(',')
+        .map(|h| h.trim().to_ascii_lowercase())
+        .filter(|h| !h.is_empty())
+        .collect();
+    if git_hosts.iter().any(|h| !valid_host(h)) {
+        problems.push(
+            "TAZKO_GIT_HOSTS must be host names separated by commas, such as git.example.com"
+                .into(),
+        );
+    }
+
     if !problems.is_empty() {
         return Err(ConfigError::Invalid(problems));
     }
@@ -237,8 +251,22 @@ pub fn from_map(map: &BTreeMap<String, String>) -> Result<Settings, ConfigError>
             Some("1" | "true" | "yes")
         ),
         client_ip_header,
+        git_hosts,
         source: None,
     })
+}
+
+pub fn valid_host(h: &str) -> bool {
+    !h.is_empty()
+        && h.len() <= 253
+        && h.contains('.')
+        && h.split('.').all(|part| {
+            !part.is_empty()
+                && part.len() <= 63
+                && !part.starts_with('-')
+                && !part.ends_with('-')
+                && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        })
 }
 
 fn number<T: std::str::FromStr>(

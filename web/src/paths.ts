@@ -14,6 +14,7 @@ export const projectRoute = (slug: string, project: number): string => `${compan
 export const boardRoute = (slug: string, board: number): string => `${companyRoute(slug)}/b/${board}`
 export const cardRouteUnder = (boardPath: string, card: number): string => `${boardPath}/c/${card}`
 export const undoApi = (slug: string): string => `${companyApi(slug)}/undo`
+export const gitApi = (slug: string): string => `${companyApi(slug)}/integrations/git`
 export const cardNumberApi = (slug: string, number: number): string => `${companyApi(slug)}/cards/number/${number}`
 export const cardNumberRoute = (slug: string, number: number): string => `${companyRoute(slug)}/n/${number}`
 export const cardRoute = (slug: string, board: number, card: number): string => cardRouteUnder(boardRoute(slug, board), card)
