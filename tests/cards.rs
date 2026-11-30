@@ -846,3 +846,114 @@ async fn undo_puts_labels_back_and_skips_a_step_that_can_no_longer_apply() {
         "the step that could not apply is not offered again"
     );
 }
+
+#[tokio::test]
+async fn undo_never_overwrites_a_newer_change_and_follows_the_board() {
+    let w = world().await;
+    let ids = w.add(w.lists[0], &["One", "Two"]).await;
+    let base = w.base();
+    let undo = format!("{C}/undo");
+    req(
+        &w.app,
+        &w.member,
+        Method::PATCH,
+        &format!("{base}/cards/{}", ids[0]),
+        Some(json!({ "title": "Mine" })),
+    )
+    .await;
+    let boss = person(&w.app, "lead2@a.example").await;
+    let org: i64 = w
+        .app
+        .sql(|c| {
+            c.query_row("SELECT id FROM orgs WHERE slug = 'company-a'", [], |r| {
+                r.get(0)
+            })
+        })
+        .await;
+    w.app.member(org, boss.id, "member").await;
+    let project: i64 = w
+        .app
+        .state
+        .dbs
+        .tenant("company-a")
+        .unwrap()
+        .read(|c| Ok(c.query_row("SELECT id FROM projects LIMIT 1", [], |r| r.get(0))?))
+        .await
+        .unwrap();
+    req(
+        &w.app,
+        &w.member,
+        Method::POST,
+        &format!("{C}/projects/{project}/invites"),
+        Some(json!({ "email": "lead2@a.example", "role": "member" })),
+    )
+    .await;
+    req(&w.app, &boss, Method::GET, &base, None).await;
+    let (s, v) = req(
+        &w.app,
+        &boss,
+        Method::PATCH,
+        &format!("{base}/cards/{}", ids[0]),
+        Some(json!({ "title": "Theirs" })),
+    )
+    .await;
+    assert!(s.is_success(), "{s} {v}");
+    let (s, v) = req(
+        &w.app,
+        &w.member,
+        Method::POST,
+        &undo,
+        Some(json!({ "board": w.board })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    assert!(v.to_string().contains("changed since"), "{v}");
+    let (_, card) = req(
+        &w.app,
+        &w.member,
+        Method::GET,
+        &format!("{base}/cards/{}", ids[0]),
+        None,
+    )
+    .await;
+    assert_eq!(card["title"], "Theirs", "the newer title stays");
+
+    req(
+        &w.app,
+        &w.member,
+        Method::POST,
+        &format!("{base}/cards/{}/archive", ids[1]),
+        None,
+    )
+    .await;
+    req(
+        &w.app,
+        &w.member,
+        Method::POST,
+        &format!("{base}/cards/{}/restore", ids[1]),
+        None,
+    )
+    .await;
+    let (s, _) = req(
+        &w.app,
+        &w.member,
+        Method::POST,
+        &undo,
+        Some(json!({ "board": w.board })),
+    )
+    .await;
+    assert_eq!(
+        s,
+        StatusCode::BAD_REQUEST,
+        "an archive undone with the toast leaves nothing to redo"
+    );
+    let (s, _) = req(
+        &w.app,
+        &w.member,
+        Method::POST,
+        &undo,
+        Some(json!({ "board": w.board + 999 })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+}

@@ -4,6 +4,7 @@ use axum::response::Json;
 use axum::routing::post;
 use rusqlite::types::Value as Sql;
 use rusqlite::{Connection, OptionalExtension, params};
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::api::COMPANY_PREFIX;
@@ -30,8 +31,18 @@ pub const FIELDS: &[&str] = &[
     "cover_attachment",
 ];
 
+const CHANGED: &str = "the card changed since, so nothing was undone";
+
 pub fn routes() -> axum::Router<crate::state::AppState> {
     Router::new().route(&format!("{COMPANY_PREFIX}/undo"), post(undo))
+}
+
+fn reverses(kind: &str, earlier: &Value, now_after: &Value) -> bool {
+    match kind {
+        "move" => earlier["list"] == now_after["list"],
+        "archive" => earlier["archived"] == now_after["archived"],
+        _ => earlier == now_after,
+    }
 }
 
 pub fn remember(
@@ -41,10 +52,32 @@ pub fn remember(
     card: i64,
     kind: &str,
     before: Value,
+    after: Value,
 ) -> rusqlite::Result<()> {
+    let last: Option<(i64, String, String)> = c
+        .query_row(
+            "SELECT id, before, after FROM undo_steps
+             WHERE user_id = ?1 AND card_id = ?2 AND kind = ?3 AND undone_at IS NULL
+               AND id = (SELECT max(id) FROM undo_steps WHERE user_id = ?1 AND undone_at IS NULL)",
+            params![user, card, kind],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    if let Some((id, earlier_before, earlier_after)) = last {
+        let earlier_before: Value = serde_json::from_str(&earlier_before).unwrap_or(Value::Null);
+        let earlier_after: Value = serde_json::from_str(&earlier_after).unwrap_or(Value::Null);
+        if reverses(kind, &earlier_before, &after) && reverses(kind, &earlier_after, &before) {
+            c.execute(
+                "UPDATE undo_steps SET undone_at = ?2 WHERE id = ?1",
+                params![id, now()],
+            )?;
+            return Ok(());
+        }
+    }
+
     c.execute(
-        "INSERT INTO undo_steps (user_id, board_id, card_id, kind, before) VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![user, board, card, kind, before.to_string()],
+        "INSERT INTO undo_steps (user_id, board_id, card_id, kind, before, after) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![user, board, card, kind, before.to_string(), after.to_string()],
     )?;
     c.execute(
         "DELETE FROM undo_steps WHERE user_id = ?1 AND id NOT IN
@@ -56,18 +89,17 @@ pub fn remember(
 
 pub fn column_values(c: &Connection, card: i64, columns: &[&str]) -> rusqlite::Result<Value> {
     let mut out = Map::new();
-    for col in columns.iter().filter(|col| FIELDS.contains(col)) {
+    for col in FIELDS.iter().filter(|col| columns.contains(col)) {
         let v: Sql = c.query_row(
             &format!("SELECT {col} FROM cards WHERE id = ?1"),
             [card],
             |r| r.get(0),
         )?;
         let json = match v {
-            Sql::Null => Value::Null,
             Sql::Integer(i) => json!(i),
             Sql::Real(f) => json!(f),
             Sql::Text(s) => json!(s),
-            Sql::Blob(_) => Value::Null,
+            Sql::Null | Sql::Blob(_) => Value::Null,
         };
         out.insert((*col).to_string(), json);
     }
@@ -75,33 +107,60 @@ pub fn column_values(c: &Connection, card: i64, columns: &[&str]) -> rusqlite::R
 }
 
 struct Step {
-    id: i64,
     board: i64,
     card: i64,
     kind: String,
     before: Value,
+    after: Value,
 }
 
-async fn undo(company: Company, headers: HeaderMap) -> Result<Json<Value>, ApiError> {
+#[derive(Deserialize, Default)]
+struct Scope {
+    board: Option<i64>,
+}
+
+async fn undo(
+    company: Company,
+    headers: HeaderMap,
+    body: Option<Json<Scope>>,
+) -> Result<Json<Value>, ApiError> {
+    crate::auth::check_csrf(&company.user, &headers)?;
     let user = company.user.0.user_id;
+    let only = body.map(|Json(s)| s).unwrap_or_default().board;
     let step = company
         .db
-        .read(move |c| {
-            Ok(c.query_row(
-                "SELECT id, board_id, card_id, kind, before FROM undo_steps
-                 WHERE user_id = ?1 AND undone_at IS NULL AND created_at > ?2 ORDER BY id DESC LIMIT 1",
-                params![user, now() - WINDOW_SECS],
-                |r| {
-                    Ok(Step {
-                        id: r.get(0)?,
-                        board: r.get(1)?,
-                        card: r.get(2)?,
-                        kind: r.get(3)?,
-                        before: serde_json::from_str(&r.get::<_, String>(4)?).unwrap_or(Value::Null),
-                    })
-                },
-            )
-            .optional()?)
+        .write(move |c| {
+            let tx = c.transaction()?;
+            let found = tx
+                .query_row(
+                    "SELECT id, board_id, card_id, kind, before, after FROM undo_steps
+                     WHERE user_id = ?1 AND undone_at IS NULL AND created_at > ?2 AND (?3 IS NULL OR board_id = ?3)
+                     ORDER BY id DESC LIMIT 1",
+                    params![user, now() - WINDOW_SECS, only],
+                    |r| {
+                        let parse = |s: String| serde_json::from_str(&s).unwrap_or(Value::Null);
+                        Ok((
+                            r.get::<_, i64>(0)?,
+                            Step {
+                                board: r.get(1)?,
+                                card: r.get(2)?,
+                                kind: r.get(3)?,
+                                before: parse(r.get(4)?),
+                                after: parse(r.get(5)?),
+                            },
+                        ))
+                    },
+                )
+                .optional()?;
+            let Some((id, step)) = found else {
+                return Ok(None);
+            };
+            tx.execute(
+                "UPDATE undo_steps SET undone_at = ?2 WHERE id = ?1",
+                params![id, now()],
+            )?;
+            tx.commit()?;
+            Ok(Some(step))
         })
         .await?
         .ok_or_else(|| bad("there is nothing to undo"))?;
@@ -113,20 +172,33 @@ async fn undo(company: Company, headers: HeaderMap) -> Result<Json<Value>, ApiEr
         .db()
         .write(move |c| {
             let tx = c.transaction()?;
-            let claimed = tx.execute(
-                "UPDATE undo_steps SET undone_at = ?2 WHERE id = ?1 AND undone_at IS NULL",
-                params![step.id, now()],
-            )?;
-            if claimed == 0 {
-                return Ok(Err(bad("that change was already undone")));
-            }
-
             let result = apply(&tx, by, pid, id, &step)?;
-            tx.commit()?;
+            if result.is_ok() {
+                tx.commit()?;
+            }
             Ok(result)
         })
         .await??;
     Ok(Json(done))
+}
+
+fn free_position(
+    tx: &Connection,
+    list: i64,
+    card: i64,
+    wanted: Option<&str>,
+) -> rusqlite::Result<String> {
+    if let Some(p) = wanted {
+        let taken: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM cards WHERE list_id = ?1 AND position = ?2 AND id != ?3 AND archived_at IS NULL)",
+            params![list, p, card],
+            |r| r.get(0),
+        )?;
+        if !taken {
+            return Ok(p.to_string());
+        }
+    }
+    end_of_list(tx, list)
 }
 
 fn apply(
@@ -142,21 +214,22 @@ fn apply(
     let Some(title) = archived.as_ref().or(open.as_ref()).map(|r| r.title.clone()) else {
         return Ok(Err(bad("that card no longer exists")));
     };
-    let b = &step.before;
+    let (b, a) = (&step.before, &step.after);
     match step.kind.as_str() {
         "move" => {
             let Some(row) = open else {
-                return Ok(Err(bad("that card is archived; restore it first")));
+                return Ok(Err(bad(CHANGED)));
             };
+            if Some(row.list) != a["list"].as_i64() {
+                return Ok(Err(bad(CHANGED)));
+            }
+
             let list = b["list"].as_i64().unwrap_or_default();
             if !open_list(tx, id, list)? {
                 return Ok(Err(bad("the list it came from is gone")));
             }
 
-            let pos = b["position"]
-                .as_str()
-                .map(str::to_string)
-                .unwrap_or(end_of_list(tx, list)?);
+            let pos = free_position(tx, list, step.card, b["position"].as_str())?;
             tx.execute(
                 "UPDATE cards SET list_id = ?2, position = ?3, updated_at = ?4 WHERE id = ?1",
                 params![step.card, list, pos, now()],
@@ -170,6 +243,10 @@ fn apply(
             )?;
         }
         "archive" => {
+            if a["archived"].as_bool() != Some(archived.is_some()) {
+                return Ok(Err(bad(CHANGED)));
+            }
+
             if b["archived"].as_bool() == Some(true) {
                 tx.execute(
                     "UPDATE cards SET archived_at = ?2 WHERE id = ?1",
@@ -189,14 +266,11 @@ fn apply(
                 let Some(list) = back else {
                     return Ok(Err(bad("the list it came from is gone")));
                 };
-                let pos = b["position"]
-                    .as_str()
-                    .map(str::to_string)
-                    .unwrap_or(end_of_list(tx, list)?);
+                let pos = free_position(tx, list, step.card, b["position"].as_str())?;
                 tx.execute(
-        "UPDATE cards SET archived_at = NULL, list_id = ?2, position = ?3 WHERE id = ?1",
-        params![step.card, list, pos],
-    )?;
+                    "UPDATE cards SET archived_at = NULL, list_id = ?2, position = ?3 WHERE id = ?1",
+                    params![step.card, list, pos],
+                )?;
                 events::record(
                     tx,
                     by,
@@ -207,21 +281,39 @@ fn apply(
             }
         }
         "fields" => {
+            if open.is_none() {
+                return Ok(Err(bad("that card is archived; restore it first")));
+            }
+
             let Some(fields) = b.as_object() else {
                 return Ok(Err(bad("that change cannot be undone")));
             };
+            let columns: Vec<&str> = fields.keys().map(String::as_str).collect();
+            if column_values(tx, step.card, &columns)? != *a {
+                return Ok(Err(bad(CHANGED)));
+            }
+
             let mut changed = Map::new();
             for (col, v) in fields
                 .iter()
                 .filter(|(col, _)| FIELDS.contains(&col.as_str()))
             {
-                let value = match v {
-                    Value::Null => Sql::Null,
+                let mut value = match v {
                     Value::Bool(x) => Sql::Integer(*x as i64),
                     Value::Number(n) => n.as_i64().map_or(Sql::Null, Sql::Integer),
                     Value::String(s) => Sql::Text(s.clone()),
-                    _ => continue,
+                    _ => Sql::Null,
                 };
+                if col == "cover_attachment"
+                    && let Sql::Integer(att) = value
+                    && !tx.query_row(
+                        "SELECT EXISTS (SELECT 1 FROM attachments WHERE id = ?1 AND card_id = ?2)",
+                        params![att, step.card],
+                        |r| r.get::<_, bool>(0),
+                    )?
+                {
+                    value = Sql::Null;
+                }
                 tx.execute(
                     &format!("UPDATE cards SET {col} = ?2, updated_at = ?3 WHERE id = ?1"),
                     params![step.card, value, now()],
@@ -241,11 +333,34 @@ fn apply(
         "label" | "member" => {
             let target = b["id"].as_i64().unwrap_or_default();
             let on = b["on"].as_bool().unwrap_or(false);
-            let (table, column) = if step.kind == "label" {
-                ("card_labels", "label_id")
+            let (table, column, added, removed, key) = if step.kind == "label" {
+                (
+                    "card_labels",
+                    "label_id",
+                    "label_added",
+                    "label_removed",
+                    "label",
+                )
             } else {
-                ("card_members", "user_id")
+                (
+                    "card_members",
+                    "user_id",
+                    "member_assigned",
+                    "member_unassigned",
+                    "user",
+                )
             };
+            let present: bool = tx.query_row(
+                &format!(
+                    "SELECT EXISTS (SELECT 1 FROM {table} WHERE card_id = ?1 AND {column} = ?2)"
+                ),
+                params![step.card, target],
+                |r| r.get(0),
+            )?;
+            if present == on {
+                return Ok(Err(bad(CHANGED)));
+            }
+
             if on {
                 let allowed = if step.kind == "label" {
                     crate::cards::detail::label_on_board(tx, id, target)?
@@ -257,26 +372,16 @@ fn apply(
                 }
 
                 tx.execute(
-        &format!("INSERT INTO {table} (card_id, {column}) VALUES (?1, ?2) ON CONFLICT DO NOTHING"),
-        params![step.card, target],
-    )?;
+                    &format!("INSERT INTO {table} (card_id, {column}) VALUES (?1, ?2)"),
+                    params![step.card, target],
+                )?;
             } else {
                 tx.execute(
                     &format!("DELETE FROM {table} WHERE card_id = ?1 AND {column} = ?2"),
                     params![step.card, target],
                 )?;
             }
-            let kind = match (step.kind.as_str(), on) {
-                ("label", true) => "label_added",
-                ("label", false) => "label_removed",
-                (_, true) => "member_assigned",
-                _ => "member_unassigned",
-            };
-            let key = if step.kind == "label" {
-                "label"
-            } else {
-                "user"
-            };
+            let kind = if on { added } else { removed };
             events::record(tx, by, kind, at, json!({ key: target, "undo": true }))?;
         }
         _ => return Ok(Err(bad("that change cannot be undone"))),

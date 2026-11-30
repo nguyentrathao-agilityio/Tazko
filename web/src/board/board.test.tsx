@@ -186,12 +186,12 @@ describe('board', () => {
   it('undoes the last change with Ctrl+Z but not while typing', async () => {
     open('/c/acme/b/7')
     await screen.findByRole('region', { name: 'Doing' })
-    fireEvent.keyDown(window, { key: 'z', ctrlKey: true })
+    fireEvent.keyDown(window, { key: 'z', code: 'KeyZ', ctrlKey: true })
     expect(await screen.findByText('Undid the last change to Write copy')).toBeTruthy()
-    expect(calls.filter((c) => c.url === '/api/v1/c/acme/undo')).toHaveLength(1)
+    expect(calls.find((c) => c.url === '/api/v1/c/acme/undo')?.body).toEqual({ board: 7 })
     const doing = screen.getByRole('region', { name: 'Doing' })
     fireEvent.click(within(doing).getByRole('button', { name: 'Add a card' }))
-    fireEvent.keyDown(within(doing).getByLabelText('Card title'), { key: 'z', metaKey: true })
+    fireEvent.keyDown(within(doing).getByLabelText('Card title'), { key: 'z', code: 'KeyZ', metaKey: true })
     expect(calls.filter((c) => c.url === '/api/v1/c/acme/undo')).toHaveLength(1)
   })
 

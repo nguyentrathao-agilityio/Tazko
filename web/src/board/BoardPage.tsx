@@ -185,11 +185,11 @@ export function BoardPage({ company, id, cardId, me, go, view = 'board' }: { com
   useEffect(() => {
     if (!canEdit) return
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'z') return
+      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.repeat || e.code !== 'KeyZ') return
       const el = e.target as HTMLElement | null
       if (el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName))) return
       e.preventDefault()
-      void api<{ title: string }>('POST', undoApi(company.slug)).then(
+      void api<{ title: string }>('POST', undoApi(company.slug), { board: id }).then(
         (r) => {
           toast(t('undo.done', { title: r.title }))
           reload()
@@ -199,7 +199,7 @@ export function BoardPage({ company, id, cardId, me, go, view = 'board' }: { com
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [canEdit, company.slug, toast, reload])
+  }, [canEdit, company.slug, id, toast, reload])
 
   const keys = useBoardKeys({
     lists: view === 'board' ? shownLists : [],

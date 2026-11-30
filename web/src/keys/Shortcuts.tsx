@@ -22,7 +22,7 @@ const keys: [string, MessageKey][] = [
   ['M', 'keys.move'],
   ['X', 'keys.archive'],
   ['S', 'keys.select'],
-  ['Ctrl Z', 'keys.undo'],
+  ['Ctrl/⌘ Z', 'keys.undo'],
   ['1–8', 'keys.label'],
   ['G', 'keys.drag'],
   ['J K H L', 'keys.cardOpen'],

@@ -575,7 +575,7 @@
   "keys.move": "Move",
   "keys.archive": "Archive",
   "keys.select": "Select the card for bulk actions",
-  "keys.undo": "Undo your last change to a card, even after a reload",
+  "keys.undo": "Undo your last change to a card on this board, even after a reload",
   "undo.done": "Undid the last change to {title}",
   "keys.label": "Toggle a label by position",
   "keys.drag": "Pick up or drop a card or list, then move it with the arrow keys",

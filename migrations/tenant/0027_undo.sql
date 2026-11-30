@@ -5,6 +5,7 @@ CREATE TABLE undo_steps (
     card_id INTEGER NOT NULL,
     kind TEXT NOT NULL,
     before TEXT NOT NULL,
+    after TEXT NOT NULL,
     created_at INTEGER NOT NULL DEFAULT (unixepoch()),
     undone_at INTEGER
 );

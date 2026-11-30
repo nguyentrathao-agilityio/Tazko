@@ -514,6 +514,7 @@ async fn move_card(
                 card,
                 "move",
                 json!({ "list": old.list, "position": old.position }),
+                json!({ "list": body.list_id, "position": pos }),
             )?;
             tx.commit()?;
             Ok(Ok(pos))
@@ -575,6 +576,7 @@ async fn set_archived(
                 card,
                 "archive",
                 json!({ "archived": !archive, "list": row.list, "position": row.position }),
+                json!({ "archived": archive }),
             )?;
             tx.commit()?;
             Ok(Ok(()))
