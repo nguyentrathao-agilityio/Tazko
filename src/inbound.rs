@@ -30,6 +30,7 @@ pub const ADDRESS_PER_MINUTE: u32 = 600;
 const KEEP_DELIVERIES: i64 = 200;
 const MAX_HOOKS: i64 = 20;
 const MAX_LABELS: usize = 20;
+const NOTE_LIMIT: usize = 300;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -514,7 +515,13 @@ fn log(
 ) -> rusqlite::Result<()> {
     c.execute(
         "INSERT INTO inbound_deliveries (hook_id, status, card_id, external_id, note) VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![hook, status.as_u16(), card, external, note],
+        params![
+            hook,
+            status.as_u16(),
+            card,
+            external,
+            note.chars().take(NOTE_LIMIT).collect::<String>()
+        ],
     )?;
     c.execute(
         "DELETE FROM inbound_deliveries WHERE hook_id = ?1 AND id <=

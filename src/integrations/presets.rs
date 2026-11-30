@@ -128,7 +128,12 @@ fn sentry(v: &Value) -> Result<Outcome, String> {
 
     let wanted = if alert { "triggered" } else { "created" };
     if !action.is_empty() && action != wanted {
-        return Ok(Outcome::Skip(format!("ignored the {action} action")));
+        let shown: String = action
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .take(40)
+            .collect();
+        return Ok(Outcome::Skip(format!("ignored the {shown} action")));
     }
 
     let name = text(v, &["/data/event/title", "/data/issue/title"])
