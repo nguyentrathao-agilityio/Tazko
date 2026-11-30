@@ -1,0 +1,1 @@
+ALTER TABLE webhooks ADD COLUMN format TEXT NOT NULL DEFAULT 'json';

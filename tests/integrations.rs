@@ -1,7 +1,7 @@
 mod common;
 
 use axum::http::{Method, StatusCode};
-use common::hooks::{C, post_raw, req, world};
+use common::hooks::{C, post_raw, req, world, world_with};
 use serde_json::{Value, json};
 
 #[tokio::test]
@@ -435,4 +435,88 @@ async fn signed_git_events_link_cards_by_number_and_move_merged_ones() {
         1,
         "no links on a board the connecting owner cannot see"
     );
+}
+
+#[tokio::test]
+async fn chat_channel_webhooks_get_short_messages() {
+    use std::sync::{Arc, Mutex};
+
+    let w = world_with("TAZKO_WEBHOOKS_ALLOW_LOCAL=1\n").await;
+    let got: Arc<Mutex<Vec<String>>> = Arc::default();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!(
+        "http://127.0.0.1:{}/hook",
+        listener.local_addr().unwrap().port()
+    );
+    let sink = got.clone();
+    let app = axum::Router::new().route(
+        "/hook",
+        axum::routing::post(move |body: String| {
+            let sink = sink.clone();
+            async move {
+                sink.lock().unwrap().push(body);
+                "ok"
+            }
+        }),
+    );
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let w2 = world().await;
+    let (s, v) = req(
+        &w2.app,
+        &w2.boss,
+        Method::POST,
+        &format!("{C}/webhooks"),
+        Some(json!({ "url": "https://example.com/in", "events": ["card.created"], "format": "slack" })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    assert!(v["error"].as_str().unwrap().contains("hooks.slack.com"));
+
+    let (s, made) = req(
+        &w.app,
+        &w.boss,
+        Method::POST,
+        &format!("{C}/webhooks"),
+        Some(json!({ "url": url, "events": ["card.created"], "format": "slack" })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{made}");
+    assert_eq!(made["format"], "slack");
+    let boss = w.boss.id;
+    w.app
+        .state
+        .dbs
+        .tenant("company-a")
+        .unwrap()
+        .write(move |c| {
+            Ok(c.execute(
+                "INSERT OR IGNORE INTO project_members (project_id, user_id, role) SELECT id, ?1, 'member' FROM projects",
+                [boss],
+            )?)
+        })
+        .await
+        .unwrap();
+    req(
+        &w.app,
+        &w.owner,
+        Method::POST,
+        &format!("{C}/boards/{}/cards", w.board),
+        Some(json!({ "list_id": w.list, "title": "Ship <it>" })),
+    )
+    .await;
+    let db = w.app.state.dbs.tenant("company-a").unwrap();
+    tazko::webhooks::worker::enqueue(&w.app.state, "company-a", &db)
+        .await
+        .unwrap();
+    tazko::webhooks::worker::deliver_due(&w.app.state, "company-a", &db, tazko::session::now())
+        .await
+        .unwrap();
+    let bodies = got.lock().unwrap().clone();
+    assert_eq!(bodies.len(), 1, "{bodies:?}");
+    let msg: Value = serde_json::from_str(&bodies[0]).unwrap();
+    let text = msg["text"].as_str().unwrap();
+    assert!(text.contains("added <"), "{text}");
+    assert!(text.contains("|Ship &lt;it&gt;>"), "{text}");
+    assert_eq!(msg["unfurl_links"], false);
 }

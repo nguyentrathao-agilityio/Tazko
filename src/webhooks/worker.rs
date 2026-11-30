@@ -395,6 +395,7 @@ struct Due {
     event: String,
     payload: String,
     attempts: i64,
+    format: String,
 }
 
 struct Outcome {
@@ -447,7 +448,7 @@ pub async fn deliver_due(state: &AppState, slug: &str, db: &Database, at: i64) -
     let (due, refused) = db
         .read(move |c| {
             let mut stmt = c.prepare(
-                "SELECT d.id, w.id, w.url, w.salt, d.event, d.payload, d.attempts, w.created_by, w.projects
+                "SELECT d.id, w.id, w.url, w.salt, d.event, d.payload, d.attempts, w.created_by, w.projects, w.format
                  FROM webhook_deliveries d JOIN webhooks w ON w.id = d.webhook_id
                  WHERE d.status = 'pending' AND d.next_attempt_at <= ?1 AND w.active = 1
                  ORDER BY d.next_attempt_at, d.id LIMIT ?2",
@@ -470,6 +471,7 @@ pub async fn deliver_due(state: &AppState, slug: &str, db: &Database, at: i64) -
                             event: r.get(4)?,
                             payload: r.get(5)?,
                             attempts: r.get(6)?,
+                            format: r.get(9)?,
                         },
                     ))
                 })?
@@ -510,8 +512,14 @@ pub async fn deliver_due(state: &AppState, slug: &str, db: &Database, at: i64) -
     let mut sends = tokio::task::JoinSet::new();
     for d in due {
         let secret = signing_secret(state.secret.expose(), slug, d.hook, &d.salt);
+        let body = if d.format == crate::integrations::slack::FORMAT {
+            let payload: Value = serde_json::from_str(&d.payload).unwrap_or(Value::Null);
+            crate::integrations::slack::message(&state.settings.public_url, &payload).to_string()
+        } else {
+            d.payload.clone()
+        };
         sends.spawn_blocking(move || {
-            let outcome = send(&d.url, &secret, d.id, &d.event, &d.payload, allow_local);
+            let outcome = send(&d.url, &secret, d.id, &d.event, &body, allow_local);
             (d.id, d.attempts, outcome)
         });
     }

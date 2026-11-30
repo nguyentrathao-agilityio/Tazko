@@ -78,7 +78,7 @@ pub(crate) fn parse_list<T: serde::de::DeserializeOwned>(raw: Option<String>) ->
 
 const HOOK_SELECT: &str = "SELECT w.id, w.url, w.events, w.projects, w.active, w.created_at,
         coalesce(nullif(p.name, ''), p.email),
-        d.status, d.response_code, coalesce(d.finished_at, d.created_at), w.digest_hour
+        d.status, d.response_code, coalesce(d.finished_at, d.created_at), w.digest_hour, w.format
      FROM webhooks w
      LEFT JOIN people p ON p.id = w.created_by
      LEFT JOIN webhook_deliveries d ON d.id = (SELECT max(x.id) FROM webhook_deliveries x WHERE x.webhook_id = w.id AND x.attempts > 0)";
@@ -111,6 +111,7 @@ fn hooks(c: &Connection, only: Option<i64>) -> rusqlite::Result<Vec<Value>> {
                 "at": r.get::<_, Option<i64>>(9)?,
             },
             "digest_hour": r.get::<_, i64>(10)?,
+            "format": r.get::<_, String>(11)?,
         }))
     })?
     .collect()
@@ -150,6 +151,24 @@ struct NewHook {
     projects: Option<Vec<i64>>,
     #[serde(default = "default_digest_hour")]
     digest_hour: i64,
+    #[serde(default)]
+    format: Option<String>,
+}
+
+pub const JSON_FORMAT: &str = "json";
+
+fn format_of(raw: Option<String>, url: &str, allow_local: bool) -> Result<String, ApiError> {
+    let format = raw.unwrap_or_else(|| JSON_FORMAT.into());
+    if format == JSON_FORMAT {
+        return Ok(format);
+    }
+
+    if format != crate::integrations::slack::FORMAT {
+        return Err(bad("the format must be json or a chat channel"));
+    }
+
+    crate::integrations::slack::check(url, allow_local).map_err(|e| bad(&e))?;
+    Ok(format)
 }
 
 fn valid_hour(hour: Option<i64>) -> Result<(), ApiError> {
@@ -192,6 +211,7 @@ async fn create(
     }
 
     valid_hour(Some(body.digest_hour))?;
+    let format = format_of(body.format, &url, allow_local)?;
 
     if body.projects.as_ref().is_some_and(Vec::is_empty) {
         return Err(bad(
@@ -220,8 +240,8 @@ async fn create(
                 }
             }
             tx.execute(
-                "INSERT INTO webhooks (url, events, projects, salt, created_by, digest_hour) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![url, events_json, projects_json, stored, by, digest_hour],
+                "INSERT INTO webhooks (url, events, projects, salt, created_by, digest_hour, format) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![url, events_json, projects_json, stored, by, digest_hour, format],
             )?;
             let id = tx.last_insert_rowid();
             worker::restart_cursor(&tx, id)?;

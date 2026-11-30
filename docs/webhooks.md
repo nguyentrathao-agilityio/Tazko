@@ -61,6 +61,16 @@ Extra fields by event: `board.digest` has `period` (`from`, `to`) and four secti
 
 Tazko waits 10 seconds for an answer and does not follow redirects. Any `2xx` answer counts as delivered.
 
+## Slack channels
+
+A webhook can post to a Slack channel instead of sending JSON: choose **Send as → Slack channel messages** and paste a Slack incoming webhook address (`https://hooks.slack.com/services/…`; in Slack: create an app, turn on *Incoming Webhooks* and add one for the channel). Any other address is refused for this format.
+
+- The same events, project choice, retries, deliveries log and pause apply. Each event becomes one short message, for example "*Mai* moved *Ship the beta* from To do to Doing on Sprint 12", with a link to the card; comments are quoted (up to 300 characters).
+- `board.digest` becomes a daily summary per board: overdue, due in the next 24 hours, completed and new cards, five of each with a link and "…and N more".
+- Text from cards is escaped, and link previews are turned off (`unfurl_links: false`).
+- **Send test event** posts "Test message from Tazko" to the channel.
+- Not included yet: link previews of Tazko addresses posted in Slack, a `/tazko` command and buttons in messages.
+
 ## Checking the signature
 
 When a webhook is added, Tazko shows its signing secret (`whsec_…`) once. Keep it in your receiver's settings. If it is lost or leaked, open Integrations → Webhooks → Deliveries and press **New secret** (or `POST /api/v1/c/{company}/webhooks/{hook}/secret`): Tazko shows a new secret once, deliveries sent from then on are signed with it, and the old one stops matching, so update the receiver right away. Only the owner who added the webhook can do this, while they are still a company owner (or with their manage token that is not limited to projects); the change is written to the audit log.
