@@ -508,8 +508,13 @@ const PREVIEW_POLICY: &str = "sandbox allow-scripts; default-src 'none'; script-
 async fn preview(
     State(state): State<AppState>,
     board: Board,
+    headers: HeaderMap,
     Path(params): Params,
 ) -> Result<Response, ApiError> {
+    if headers.get("sec-fetch-dest").and_then(|v| v.to_str().ok()) != Some("iframe") {
+        return Err(ApiError::NotFound);
+    }
+
     let attachment = path_id(&params, "attachment")?;
     let id = board.id;
     let found = board

@@ -743,7 +743,20 @@ async fn web_pages_download_as_files_and_preview_only_in_a_sandbox() {
             .contains("sandbox")
     );
 
-    let preview = w.get(&w.observer, &format!("{url}/preview")).await;
+    assert_eq!(
+        w.get(&w.observer, &format!("{url}/preview")).await.status(),
+        StatusCode::NOT_FOUND,
+        "the preview only opens inside a frame, never as a page of its own"
+    );
+    let framed = |who: &Who, path: String| {
+        let r = Request::get(path)
+            .header(header::COOKIE, &who.cookie)
+            .header("sec-fetch-dest", "iframe")
+            .body(Body::empty())
+            .unwrap();
+        w.app.send(r)
+    };
+    let preview = framed(&w.observer, format!("{url}/preview")).await;
     assert_eq!(preview.status(), StatusCode::OK);
     let h = preview.headers().clone();
     let policy = h[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
@@ -762,7 +775,7 @@ async fn web_pages_download_as_files_and_preview_only_in_a_sandbox() {
     assert_eq!(body_bytes(preview).await, page.to_vec());
 
     assert_eq!(
-        w.get(&w.outsider, &format!("{url}/preview")).await.status(),
+        framed(&w.outsider, format!("{url}/preview")).await.status(),
         StatusCode::NOT_FOUND
     );
     let res = w.upload(&w.member, "spec.pdf", PDF).await;

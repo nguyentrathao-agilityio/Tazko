@@ -963,12 +963,13 @@ fn card(action: CardAction) -> Res<()> {
         CardAction::Attach { card, file, out } => {
             let (api, base) = connect(&out)?;
             let (b, c) = card_ref(&card)?;
-            let bytes =
-                std::fs::read(&file).map_err(|e| format!("cannot read {}: {e}", file.display()))?;
             let name = file
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_default();
+                .filter(|n| !n.is_empty())
+                .ok_or_else(|| format!("{} is not a file", file.display()))?;
+            let bytes =
+                std::fs::read(&file).map_err(|e| format!("cannot read {}: {e}", file.display()))?;
             let query: String = form_urlencoded::byte_serialize(name.as_bytes()).collect();
             let v = api.upload(
                 &format!("{base}/boards/{b}/cards/{c}/attachments?name={query}"),
