@@ -63,7 +63,7 @@ beforeEach(() => {
       const method = init.method ?? 'GET'
       calls.push({ url, method, body: init.body ? JSON.parse(String(init.body)) : undefined })
       if (url === '/api/v1/me') return json(me)
-      if (url === '/api/v1/c/acme/boards/7/inbound' && method === 'GET') return json({ hooks: [], defaults: { title: '/title', description: '/description', labels: '/labels', due: '/due', external_id: '/id' } })
+      if (url === '/api/v1/c/acme/boards/7/inbound' && method === 'GET') return json({ hooks: [], defaults: { title: '/title', description: '/description', labels: '/labels', due: '/due', external_id: '/id' }, presets: [{ id: 'tool', name: 'A tool' }] })
       if (url === '/api/v1/c/acme/boards/7/inbound') return json({ id: 3, url: 'https://tazko.example/api/v1/in/acme/' + 'a'.repeat(64) }, 201)
       if (url === '/api/v1/c/acme/undo') return json({ kind: 'move', card: 21, board: 7, title: 'Write copy' })
       if (method !== 'GET') return method === 'POST' ? json({ id: 9 }, 201) : new Response(null, { status: 204 })
@@ -207,6 +207,18 @@ describe('board', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create' }))
     await waitFor(() => expect(calls.find((c) => c.url === '/api/v1/c/acme/boards/7/inbound' && c.method === 'POST')?.body).toEqual({ name: 'Alerts', list_id: 11, mapping: { title: '/title', description: '/description', labels: '/labels', due: '/due', external_id: '/id' } }))
     expect((await screen.findByLabelText('Webhook address')).textContent).toContain('/api/v1/in/acme/')
+  })
+
+  it('adds a preset incoming webhook without a field mapping', async () => {
+    open('/c/acme/b/7')
+    fireEvent.click(await screen.findByRole('button', { name: 'Board menu' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Incoming webhooks' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Add an incoming webhook' }))
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Tool' } })
+    fireEvent.change(screen.getByLabelText('Sent by'), { target: { value: 'tool' } })
+    expect(screen.getByText('Field mapping').closest('details')?.hidden).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    await waitFor(() => expect(calls.find((c) => c.url === '/api/v1/c/acme/boards/7/inbound' && c.method === 'POST')?.body).toEqual({ name: 'Tool', list_id: 11, mapping: { preset: 'tool' } }))
   })
 
   it('has a select mode for touch screens and clears it with Escape', async () => {
