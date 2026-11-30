@@ -1,13 +1,16 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { t, type MessageKey } from '@/i18n'
 import { ARROW_DOWN, ARROW_UP, ENTER, ESCAPE, TAB } from '@/keys/keyNames'
 import { type Command, narrow } from '@/palette/commands'
 
-export function Palette({ items, onClose }: { items: Command[]; onClose: () => void }) {
+export type Special = { node: ReactNode; run: (() => void) | null }
+
+export function Palette({ items, onClose, special }: { items: Command[]; onClose: () => void; special?: (q: string) => Special | null }) {
   const [q, setQ] = useState('')
   const [on, setOn] = useState(0)
   const list = useRef<HTMLDivElement>(null)
-  const shown = narrow(items, q)
+  const extra = special?.(q) ?? null
+  const shown = extra ? [] : narrow(items, q)
   const at = Math.min(on, Math.max(shown.length - 1, 0))
 
   useEffect(() => {
@@ -38,7 +41,10 @@ export function Palette({ items, onClose }: { items: Command[]; onClose: () => v
 
     if (e.key === ENTER) {
       e.preventDefault()
-      runAt(at)
+      if (extra?.run) {
+        onClose()
+        window.setTimeout(extra.run, 0)
+      } else runAt(at)
     }
   }
 
@@ -67,7 +73,8 @@ export function Palette({ items, onClose }: { items: Command[]; onClose: () => v
           autoComplete="off"
           autoFocus
         />
-        <div className="res" id="pal-r" role="listbox" aria-label={t('palette.title')} ref={list}>
+        {extra?.node}
+        <div className="res" id="pal-r" role="listbox" aria-label={t('palette.title')} ref={list} hidden={Boolean(extra)}>
           {shown.map((c, i) => (
             <div key={c.id}>
               {(i === 0 || shown[i - 1].group !== c.group) && <div className="sub">{t(`palette.group.${c.group}` as MessageKey)}</div>}
@@ -80,7 +87,7 @@ export function Palette({ items, onClose }: { items: Command[]; onClose: () => v
               </button>
             </div>
           ))}
-          {shown.length === 0 && (
+          {shown.length === 0 && !extra && (
             <p className="muted" style={{ padding: '12px 14px' }}>
               {t('palette.none')}
             </p>
@@ -88,6 +95,12 @@ export function Palette({ items, onClose }: { items: Command[]; onClose: () => v
         </div>
         <p className="hint">
           <span className="kbd">↑</span> <span className="kbd">↓</span> {t('palette.choose')}, <span className="kbd">Enter</span> {t('palette.run')}, <span className="kbd">Esc</span> {t('palette.close')}
+          {special && (
+            <>
+              <br />
+              {t('palette.commandHint')}
+            </>
+          )}
         </p>
       </div>
     </div>

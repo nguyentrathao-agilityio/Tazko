@@ -31,7 +31,10 @@ import { FilterPop } from '@/board/FilterPop'
 import { Tools } from '@/ui/Tools'
 import { isTyping, popoverOpen } from '@/ui/typing'
 import { useBoardKeys, type KeyActions } from '@/keys/useBoardKeys'
-import { Palette } from '@/palette/Palette'
+import { Palette, type Special } from '@/palette/Palette'
+import { CommandPreview } from '@/palette/CommandPreview'
+import { matching, parseStructured } from '@/palette/structured'
+import { archiveCards, moveCards, patchCards, runAll, setOnCards } from '@/board/bulk'
 import { usePalette, usePersonal } from '@/palette/usePalette'
 import { boardCommands } from '@/palette/commands'
 import { Shortcuts } from '@/keys/Shortcuts'
@@ -180,6 +183,29 @@ export function BoardPage({ company, id, cardId, me, go, view = 'board' }: { com
   }
 
   useEffect(() => clearPicked(), [view])
+
+  const structured = (q: string): Special | null => {
+    if (!board) return null
+    const cmd = parseStructured(q, board.lists, board.labels, board.people)
+    if (!cmd) return null
+    const cards = cmd.problems.length ? [] : matching(board.lists, cmd.filter, me)
+    const a = cmd.actions
+    const apply = () =>
+      void runAll([
+        ...(a.move !== null ? [() => moveCards(base, board.lists, cards, a.move as number)] : []),
+        ...a.labels.map((id) => () => setOnCards(base, cards, 'labels', id)),
+        ...a.members.map((id) => () => setOnCards(base, cards, 'members', id)),
+        ...(a.due !== null ? [() => patchCards(base, cards, 'due_at', a.due as number)] : []),
+        ...(a.done ? [() => patchCards(base, cards, 'done', true)] : []),
+        ...(a.archive ? [() => archiveCards(base, cards)] : []),
+      ]).then((o) => {
+        reload()
+        if (o.error) void run(() => Promise.reject(o.error))
+        toast(t('command.applied', { n: cards.length }), () => void run(o.undo))
+      })
+    const node = <CommandPreview cmd={cmd} cards={cards} lists={board.lists} labels={board.labels} people={board.people} />
+    return { node, run: cards.length && !cmd.problems.length ? apply : null }
+  }
 
   const keys = useBoardKeys({
     lists: view === 'board' ? shownLists : [],
@@ -584,7 +610,7 @@ export function BoardPage({ company, id, cardId, me, go, view = 'board' }: { com
         </Popover>
       )}
       {help && <Shortcuts voting={board.voting} onClose={() => setHelp(false)} />}
-      {palette.open && <Palette items={commands()} onClose={palette.close} />}
+      {palette.open && <Palette items={commands()} onClose={palette.close} special={edit && view === 'board' ? structured : undefined} />}
       {pop?.kind === 'cardtpl' && (
         <Popover anchor={pop.at} title={t('ctpl.title')} width={300} onClose={() => setPop(null)}>
           <CardTemplatePop

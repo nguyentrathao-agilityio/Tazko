@@ -29,12 +29,12 @@ export const labelSlug = (l: Label) => fold(l.name).replace(/\s+/g, '-')
 
 export const handle = (p: BoardPerson) => fold(p.email.split('@')[0])
 
-function findLabel(labels: Label[], word: string): Label | undefined {
+export function findLabel(labels: Label[], word: string): Label | undefined {
   const w = fold(word)
   return labels.find((l) => l.name.trim() && (fold(l.name) === w || labelSlug(l) === w))
 }
 
-function findPeople(people: BoardPerson[], word: string): BoardPerson[] {
+export function findPeople(people: BoardPerson[], word: string): BoardPerson[] {
   const w = fold(word)
   const byHandle = assignable(people).filter((p) => handle(p) === w)
   if (byHandle.length) return byHandle

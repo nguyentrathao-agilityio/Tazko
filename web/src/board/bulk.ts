@@ -63,3 +63,26 @@ export async function archiveCards(base: string, cards: CardData[]): Promise<Out
   const { ok, error } = await settle(cards, (c) => api('POST', `${base}/cards/${c.id}/archive`))
   return { done: ok.length, undo: () => eachAtOnce(ok, (c) => api('POST', `${base}/cards/${c.id}/restore`)), error }
 }
+
+export async function patchCards(base: string, cards: CardData[], field: 'due_at' | 'done', value: number | boolean): Promise<Outcome> {
+  const changed = cards.filter((c) => (field === 'done' ? Boolean(c.done) : (c.due_at ?? null)) !== value)
+  const { ok, error } = await settle(changed, (c) => api('PATCH', `${base}/cards/${c.id}`, { [field]: value }))
+  const undo = () => eachAtOnce(ok, (c) => api('PATCH', `${base}/cards/${c.id}`, { [field]: field === 'done' ? Boolean(c.done) : (c.due_at ?? null) }))
+  return { done: cards.length, undo, error }
+}
+
+export async function runAll(steps: (() => Promise<Outcome>)[]): Promise<Outcome> {
+  const undos: Undo[] = []
+  let done = 0
+  for (const step of steps) {
+    const o = await step()
+    undos.push(o.undo)
+    done = Math.max(done, o.done)
+    if (o.error) return { done, undo: () => undoAll(undos), error: o.error }
+  }
+  return { done, undo: () => undoAll(undos), error: null }
+}
+
+async function undoAll(undos: Undo[]) {
+  for (const u of [...undos].reverse()) await u()
+}
