@@ -192,6 +192,13 @@ async fn an_incoming_webhook_creates_then_updates_a_card_by_its_external_id() {
     assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
     let (s, _) = post_raw(&w.app, &url, vec![b' '; 70 * 1024]).await;
     assert_eq!(s, StatusCode::PAYLOAD_TOO_LARGE);
+    let (s, v) = post_raw(
+        &w.app,
+        &url,
+        json!({ "title": "x", "id": "e".repeat(201) }).to_string(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
 
     let (_, log) = req(
         &w.app,
@@ -207,7 +214,7 @@ async fn an_incoming_webhook_creates_then_updates_a_card_by_its_external_id() {
         .iter()
         .map(|d| d["status"].as_i64().unwrap())
         .collect();
-    assert_eq!(statuses, vec![413, 422, 400, 200, 201]);
+    assert_eq!(statuses, vec![422, 422, 400, 200, 201]);
 
     let (s, rotated) = req(
         &w.app,
@@ -310,6 +317,21 @@ async fn incoming_webhooks_follow_their_mapping_and_are_rate_limited() {
     }
     assert!(limited, "a webhook is limited per minute");
     let owner = w.owner.id;
+    let board = w.board;
+    w.app
+        .state
+        .dbs
+        .tenant("company-a")
+        .unwrap()
+        .write(move |c| Ok(c.execute("UPDATE boards SET restricted = 1 WHERE id = ?1", [board])?))
+        .await
+        .unwrap();
+    let (s, _) = post_raw(&w.app, &url, json!({ "title": "x" }).to_string()).await;
+    assert_eq!(
+        s,
+        StatusCode::NOT_FOUND,
+        "a webhook stops when its maker cannot see the restricted board"
+    );
     w.app
         .state
         .dbs
@@ -332,4 +354,24 @@ async fn incoming_webhooks_follow_their_mapping_and_are_rate_limited() {
     let wrong = url[..url.len() - 1].to_string() + "0";
     let (s, _) = post_raw(&w.app, &wrong, json!({ "title": "x" }).to_string()).await;
     assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
+#[test]
+fn due_dates_accept_dates_and_iso_times() {
+    let m = tazko::inbound::Mapping::default();
+    let due =
+        |d: Value| tazko::inbound::read(&json!({ "title": "t", "due": d }), &m).map(|i| i.due);
+    assert_eq!(due(json!("2030-01-02")), Ok(Some(1_893_585_600)));
+    assert_eq!(due(json!("2030-01-02T12:00:00Z")), Ok(Some(1_893_585_600)));
+    assert_eq!(
+        due(json!("2030-01-02T19:00:00+07:00")),
+        Ok(Some(1_893_585_600))
+    );
+    assert_eq!(
+        due(json!("2030-01-02T12:00:00.250Z")),
+        Ok(Some(1_893_585_600))
+    );
+    assert!(due(json!("2030-02-31")).is_err());
+    assert_eq!(due(json!("2028-02-29")).map(|d| d.is_some()), Ok(true));
+    assert!(due(json!("2030-01-02T25:00:00Z")).is_err());
 }

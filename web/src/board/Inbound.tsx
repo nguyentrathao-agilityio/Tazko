@@ -17,6 +17,8 @@ export function Inbound({ board, base, run }: { board: BoardData; base: string; 
   const [shown, setShown] = useState<{ name: string; url: string } | null>(null)
   const [open, setOpen] = useState<number | null>(null)
   const [adding, setAdding] = useState(false)
+  const [asking, setAsking] = useState<{ id: number; kind: 'rotate' | 'revoke' } | null>(null)
+  const [copied, setCopied] = useState<'ok' | 'failed' | null>(null)
   const listName = (id: number) => board.lists.find((l) => l.id === id)?.title ?? '—'
 
   const add = (e: FormEvent<HTMLFormElement>) => {
@@ -27,6 +29,7 @@ export function Inbound({ board, base, run }: { board: BoardData; base: string; 
     void run(async () => {
       const made = await api<{ url: string }>('POST', path, { name, list_id: Number(form.get('list')), mapping })
       setShown({ name, url: made.url })
+      setCopied(null)
       setAdding(false)
       reload()
     })
@@ -36,7 +39,16 @@ export function Inbound({ board, base, run }: { board: BoardData; base: string; 
     void run(async () => {
       const made = await api<{ url: string }>('POST', `${path}/${h.id}/secret`)
       setShown({ name: h.name, url: made.url })
+      setCopied(null)
     })
+
+  const revoke = (h: Hook) => void run(() => api('DELETE', `${path}/${h.id}`)).then(reload)
+
+  const copy = (url: string) =>
+    void (navigator.clipboard?.writeText(url) ?? Promise.reject(new Error('no clipboard'))).then(
+      () => setCopied('ok'),
+      () => setCopied('failed'),
+    )
 
   return (
     <>
@@ -48,9 +60,10 @@ export function Inbound({ board, base, run }: { board: BoardData; base: string; 
           <b>{t('inbound.addressFor', { name: shown.name })}</b>
           <input type="text" readOnly value={shown.url} aria-label={t('inbound.address')} onFocus={(e) => e.currentTarget.select()} style={{ width: '100%', margin: '6px 0' }} />
           <p className="hint">{t('inbound.addressOnce')}</p>
-          <button type="button" className="btn sm" onClick={() => void navigator.clipboard?.writeText(shown.url)}>
-            {t('inbound.copy')}
+          <button type="button" className="btn sm" onClick={() => copy(shown.url)}>
+            {copied === 'ok' ? t('inbound.copied') : t('inbound.copy')}
           </button>
+          {copied === 'failed' && <p className="hint">{t('inbound.copyFailed')}</p>}
         </div>
       )}
       {data?.hooks.length === 0 && !adding && <p className="hint">{t('inbound.none')}</p>}
@@ -70,14 +83,34 @@ export function Inbound({ board, base, run }: { board: BoardData; base: string; 
             </button>
           </div>
           {open === h.id && <Deliveries path={`${path}/${h.id}/deliveries`} />}
-          <div className="row" style={{ marginTop: 6 }}>
-            <button type="button" className="btn sm" onClick={() => rotate(h)}>
-              {t('inbound.rotate')}
-            </button>
-            <button type="button" className="btn sm danger" onClick={() => void run(() => api('DELETE', `${path}/${h.id}`)).then(reload)}>
-              {t('inbound.revoke')}
-            </button>
-          </div>
+          {asking?.id === h.id ? (
+            <div className="row" role="alert" style={{ marginTop: 6 }}>
+              <span style={{ flex: 1 }}>{t(asking.kind === 'rotate' ? 'inbound.sureRotate' : 'inbound.sureRevoke')}</span>
+              <button
+                type="button"
+                className={`btn sm${asking.kind === 'revoke' ? ' danger' : ''}`}
+                onClick={() => {
+                  setAsking(null)
+                  if (asking.kind === 'rotate') rotate(h)
+                  else revoke(h)
+                }}
+              >
+                {t('inbound.yes')}
+              </button>
+              <button type="button" className="btn sm" onClick={() => setAsking(null)}>
+                {t('inbound.cancel')}
+              </button>
+            </div>
+          ) : (
+            <div className="row" style={{ marginTop: 6 }}>
+              <button type="button" className="btn sm" onClick={() => setAsking({ id: h.id, kind: 'rotate' })}>
+                {t('inbound.rotate')}
+              </button>
+              <button type="button" className="btn sm danger" onClick={() => setAsking({ id: h.id, kind: 'revoke' })}>
+                {t('inbound.revoke')}
+              </button>
+            </div>
+          )}
         </div>
       ))}
       {adding ? (

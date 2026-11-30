@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::{Path, State};
+use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
@@ -23,6 +23,7 @@ use crate::state::AppState;
 
 pub const MAX_BODY: usize = 64 * 1024;
 pub const PER_MINUTE: u32 = 60;
+pub const COMPANY_PER_MINUTE: u32 = 600;
 const KEEP_DELIVERIES: i64 = 200;
 const MAX_HOOKS: i64 = 20;
 const MAX_LABELS: usize = 20;
@@ -71,7 +72,10 @@ pub fn routes() -> Router<AppState> {
         .route(&p("/inbound/{hook}"), axum::routing::delete(revoke))
         .route(&p("/inbound/{hook}/secret"), post(rotate))
         .route(&p("/inbound/{hook}/deliveries"), get(deliveries))
-        .route("/api/v1/in/{company}/{token}", post(receive))
+        .route(
+            "/api/v1/in/{company}/{token}",
+            post(receive).layer(DefaultBodyLimit::max(MAX_BODY)),
+        )
 }
 
 fn address(state: &AppState, slug: &str, token: &str) -> String {
@@ -388,6 +392,67 @@ fn text_at(v: &Value, pointer: &str) -> Option<String> {
     }
 }
 
+fn civil(date: &str) -> Option<i64> {
+    let b = date.as_bytes();
+    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
+        return None;
+    }
+
+    let y: i64 = date[..4].parse().ok()?;
+    let m: i64 = date[5..7].parse().ok()?;
+    let d: i64 = date[8..].parse().ok()?;
+    let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+    let days = [
+        31,
+        if leap { 29 } else { 28 },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ];
+    ((1970..=9999).contains(&y) && (1..=12).contains(&m) && d >= 1 && d <= days[(m - 1) as usize])
+        .then(|| days_from_civil(y, m, d))
+}
+
+fn clock(time: &str) -> Option<i64> {
+    let parts: Vec<&str> = time.split(':').collect();
+    let [h, m, rest @ ..] = parts.as_slice() else {
+        return None;
+    };
+    let sec = match rest {
+        [] => 0,
+        [s] => s.split('.').next()?.parse().ok()?,
+        _ => return None,
+    };
+    let (h, m): (i64, i64) = (h.parse().ok()?, m.parse().ok()?);
+    ((0..24).contains(&h) && (0..60).contains(&m) && (0..61).contains(&sec))
+        .then_some(h * 3600 + m * 60 + sec.min(59))
+}
+
+fn instant(s: &str) -> Option<i64> {
+    if s.len() == 10 {
+        return civil(s).map(|d| d * 86_400 + 12 * 3600);
+    }
+
+    let (date, rest) = s.split_once(['T', 't', ' '])?;
+    let day = civil(date)?;
+    let (time, offset) = if let Some(t) = rest.strip_suffix(['Z', 'z']) {
+        (t, 0)
+    } else {
+        let at = rest.rfind(['+', '-'])?;
+        let (time, zone) = rest.split_at(at);
+        let sign = if zone.starts_with('-') { -1 } else { 1 };
+        (time, sign * clock(&zone[1..])?)
+    };
+    Some(day * 86_400 + clock(time)? - offset)
+}
+
 fn due_at(v: &Value, pointer: &str) -> Result<Option<i64>, String> {
     let Some(raw) = (!pointer.is_empty()).then(|| v.pointer(pointer)).flatten() else {
         return Ok(None);
@@ -397,25 +462,15 @@ fn due_at(v: &Value, pointer: &str) -> Result<Option<i64>, String> {
         Value::Number(n) => n.as_i64(),
         Value::String(s) => {
             let s = s.trim();
-            let date = s.get(..10).unwrap_or("");
-            let parts: Vec<i64> = date.split('-').filter_map(|p| p.parse().ok()).collect();
-            match parts.as_slice() {
-                [y, m, d]
-                    if s.len() == 10
-                        && (1970..=9999).contains(y)
-                        && (1..=12).contains(m)
-                        && (1..=31).contains(d) =>
-                {
-                    Some(days_from_civil(*y, *m, *d) * 86_400 + 12 * 3600)
-                }
-                _ => s.parse().ok(),
-            }
+            instant(s).or_else(|| s.parse().ok())
         }
         _ => None,
     };
     unix.filter(|t| crate::cards::detail::valid_time(*t))
         .map(Some)
-        .ok_or_else(|| "the due date is not a unix time or a YYYY-MM-DD date".into())
+        .ok_or_else(|| {
+            "the due date is not a unix time, a YYYY-MM-DD date or an ISO date and time".into()
+        })
 }
 
 fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
@@ -430,16 +485,32 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
 
 pub fn read(body: &Value, m: &Mapping) -> Result<Incoming, String> {
     let title = text_at(body, &m.title)
-        .map(|t| t.trim().to_string())
+        .map(|t| {
+            t.chars()
+                .map(|c| if c.is_control() { ' ' } else { c })
+                .collect::<String>()
+                .trim()
+                .to_string()
+        })
         .filter(|t| !t.is_empty())
         .ok_or_else(|| format!("no title at {}", m.title))?;
+    let external_id = text_at(body, &m.external_id).filter(|e| !e.is_empty());
+    if external_id
+        .as_ref()
+        .is_some_and(|e| e.chars().count() > 200)
+    {
+        return Err("the external id can be up to 200 characters".into());
+    }
+
     let labels = if m.labels.is_empty() {
         vec![]
     } else {
         match body.pointer(&m.labels) {
             Some(Value::Array(items)) => items
                 .iter()
-                .filter_map(|i| i.as_str().map(str::to_string))
+                .filter_map(|i| i.as_str().or_else(|| i.get("name")?.as_str()))
+                .map(|l| l.trim().to_string())
+                .filter(|l| !l.is_empty())
                 .collect(),
             Some(Value::String(s)) => s
                 .split(',')
@@ -454,7 +525,7 @@ pub fn read(body: &Value, m: &Mapping) -> Result<Incoming, String> {
         description: text_at(body, &m.description),
         labels: labels.into_iter().take(MAX_LABELS).collect(),
         due: due_at(body, &m.due)?,
-        external_id: text_at(body, &m.external_id).filter(|e| !e.is_empty() && e.len() <= 200),
+        external_id,
     })
 }
 
@@ -482,6 +553,18 @@ fn refused(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({ "error": message }))).into_response()
 }
 
+fn limited(state: &AppState, key: &str, most: u32) -> Option<Response> {
+    let wait = state.rate.hit_up_to(key, now(), most).err()?;
+    let mut res = refused(
+        StatusCode::TOO_MANY_REQUESTS,
+        "too many requests for this webhook; slow down",
+    );
+    if let Ok(v) = wait.to_string().parse() {
+        res.headers_mut().insert(axum::http::header::RETRY_AFTER, v);
+    }
+    Some(res)
+}
+
 async fn receive(
     State(state): State<AppState>,
     Path((company, token)): Path<(String, String)>,
@@ -504,9 +587,17 @@ async fn receive(
             )?)
         })
         .await?;
+    if !active {
+        return Ok(missing());
+    }
+
+    if let Some(res) = limited(&state, &format!("inbound:{company}"), COMPANY_PER_MINUTE) {
+        return Ok(res);
+    }
+
     let db = match state.dbs.tenant(&company) {
-        Ok(db) if active => db,
-        Ok(_) | Err(DbError::Missing(_)) | Err(DbError::BadSlug(_)) => return Ok(missing()),
+        Ok(db) => db,
+        Err(DbError::Missing(_)) | Err(DbError::BadSlug(_)) => return Ok(missing()),
         Err(e) => return Err(e.into()),
     };
     let hash = hash_token(&token);
@@ -516,7 +607,8 @@ async fn receive(
                 "SELECT h.id, h.board_id, b.project_id, h.list_id, h.mapping, coalesce(h.created_by, 0)
                  FROM inbound_hooks h JOIN boards b ON b.id = h.board_id JOIN projects p ON p.id = b.project_id
                  WHERE h.token_hash = ?1 AND h.revoked_at IS NULL AND p.deleted_at IS NULL AND p.archived_at IS NULL
-                   AND EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.user_id = h.created_by AND m.role = 'owner')",
+                   AND EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.user_id = h.created_by AND m.role = 'owner')
+                   AND (b.restricted = 0 OR EXISTS (SELECT 1 FROM board_access a WHERE a.board_id = b.id AND a.user_id = h.created_by))",
                 [hash],
                 |r| {
                     Ok(Hook {
@@ -535,33 +627,17 @@ async fn receive(
     let Some(hook) = hook else {
         return Ok(missing());
     };
-    if let Err(wait) =
-        state
-            .rate
-            .hit_up_to(&format!("inbound:{company}:{}", hook.id), now(), PER_MINUTE)
-    {
-        let mut res = refused(
-            StatusCode::TOO_MANY_REQUESTS,
-            "too many requests for this webhook; slow down",
-        );
-        if let Ok(v) = wait.to_string().parse() {
-            res.headers_mut().insert(axum::http::header::RETRY_AFTER, v);
-        }
+    if let Some(res) = limited(
+        &state,
+        &format!("inbound:{company}:{}", hook.id),
+        PER_MINUTE,
+    ) {
         return Ok(res);
     }
 
-    let parsed = if body.len() > MAX_BODY {
-        Err((
-            StatusCode::PAYLOAD_TOO_LARGE,
-            "the body can be up to 64 KB".to_string(),
-        ))
-    } else {
-        serde_json::from_slice::<Value>(&body)
-            .map_err(|_| (StatusCode::BAD_REQUEST, "the body is not JSON".to_string()))
-            .and_then(|v| {
-                read(&v, &hook.mapping).map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e))
-            })
-    };
+    let parsed = serde_json::from_slice::<Value>(&body)
+        .map_err(|_| (StatusCode::BAD_REQUEST, "the body is not JSON".to_string()))
+        .and_then(|v| read(&v, &hook.mapping).map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e)));
     let result = db
         .write(move |c| {
             let tx = c.transaction()?;
@@ -656,8 +732,9 @@ fn apply(tx: &Connection, hook: &Hook, incoming: &Incoming) -> rusqlite::Result<
         Some(e) => tx
             .query_row(
                 "SELECT i.card_id FROM inbound_cards i JOIN cards k ON k.id = i.card_id
+                 JOIN lists l ON l.id = k.list_id
                  WHERE i.hook_id = ?1 AND i.external_id = ?2 AND k.board_id = ?3
-                   AND k.archived_at IS NULL AND k.is_template = 0",
+                   AND k.archived_at IS NULL AND k.is_template = 0 AND l.archived_at IS NULL",
                 params![hook.id, e, hook.board],
                 |r| r.get(0),
             )
