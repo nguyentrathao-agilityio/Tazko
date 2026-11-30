@@ -104,7 +104,8 @@ impl TokenLimits {
         if route.ends_with("/tokens")
             || route.ends_with("/tokens/{token}")
             || route.ends_with("/live")
-            || route.contains("/inbound")
+            || route.ends_with("/boards/{board}/inbound")
+            || route.contains("/boards/{board}/inbound/{hook}")
         {
             return false;
         }

@@ -4,6 +4,7 @@ import { t } from '@/i18n'
 import { ago } from '@/card/look'
 import { useLoad } from '@/ui/useLoad'
 import type { BoardData } from '@/board/types'
+import { SecretModal } from '@/tokens/SecretModal'
 
 type Mapping = { title: string; description: string; labels: string; due: string; external_id: string }
 type Hook = { id: number; name: string; list_id: number; mapping: Mapping; created_at: number; last_received: number | null; failures: number }
@@ -18,7 +19,6 @@ export function Inbound({ board, base, run }: { board: BoardData; base: string; 
   const [open, setOpen] = useState<number | null>(null)
   const [adding, setAdding] = useState(false)
   const [asking, setAsking] = useState<{ id: number; kind: 'rotate' | 'revoke' } | null>(null)
-  const [copied, setCopied] = useState<'ok' | 'failed' | null>(null)
   const listName = (id: number) => board.lists.find((l) => l.id === id)?.title ?? '—'
 
   const add = (e: FormEvent<HTMLFormElement>) => {
@@ -29,7 +29,6 @@ export function Inbound({ board, base, run }: { board: BoardData; base: string; 
     void run(async () => {
       const made = await api<{ url: string }>('POST', path, { name, list_id: Number(form.get('list')), mapping })
       setShown({ name, url: made.url })
-      setCopied(null)
       setAdding(false)
       reload()
     })
@@ -39,16 +38,9 @@ export function Inbound({ board, base, run }: { board: BoardData; base: string; 
     void run(async () => {
       const made = await api<{ url: string }>('POST', `${path}/${h.id}/secret`)
       setShown({ name: h.name, url: made.url })
-      setCopied(null)
     })
 
   const revoke = (h: Hook) => void run(() => api('DELETE', `${path}/${h.id}`)).then(reload)
-
-  const copy = (url: string) =>
-    void (navigator.clipboard?.writeText(url) ?? Promise.reject(new Error('no clipboard'))).then(
-      () => setCopied('ok'),
-      () => setCopied('failed'),
-    )
 
   return (
     <>
@@ -56,15 +48,7 @@ export function Inbound({ board, base, run }: { board: BoardData; base: string; 
         {t('inbound.lead')}
       </p>
       {shown && (
-        <div className="box" role="status" style={{ marginBottom: 12 }}>
-          <b>{t('inbound.addressFor', { name: shown.name })}</b>
-          <input type="text" readOnly value={shown.url} aria-label={t('inbound.address')} onFocus={(e) => e.currentTarget.select()} style={{ width: '100%', margin: '6px 0' }} />
-          <p className="hint">{t('inbound.addressOnce')}</p>
-          <button type="button" className="btn sm" onClick={() => copy(shown.url)}>
-            {copied === 'ok' ? t('inbound.copied') : t('inbound.copy')}
-          </button>
-          {copied === 'failed' && <p className="hint">{t('inbound.copyFailed')}</p>}
-        </div>
+        <SecretModal title={t('inbound.addressFor', { name: shown.name })} lead={t('inbound.addressOnce')} label={t('inbound.address')} text={shown.url} onClose={() => setShown(null)} />
       )}
       {data?.hooks.length === 0 && !adding && <p className="hint">{t('inbound.none')}</p>}
       {data?.hooks.map((h) => (
@@ -98,7 +82,7 @@ export function Inbound({ board, base, run }: { board: BoardData; base: string; 
                 {t('inbound.yes')}
               </button>
               <button type="button" className="btn sm" onClick={() => setAsking(null)}>
-                {t('inbound.cancel')}
+                {t('common.cancel')}
               </button>
             </div>
           ) : (

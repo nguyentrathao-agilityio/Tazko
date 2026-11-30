@@ -206,7 +206,7 @@ describe('board', () => {
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Alerts' } })
     fireEvent.click(screen.getByRole('button', { name: 'Create' }))
     await waitFor(() => expect(calls.find((c) => c.url === '/api/v1/c/acme/boards/7/inbound' && c.method === 'POST')?.body).toEqual({ name: 'Alerts', list_id: 11, mapping: { title: '/title', description: '/description', labels: '/labels', due: '/due', external_id: '/id' } }))
-    expect(((await screen.findByLabelText('Webhook address')) as HTMLInputElement).value).toContain('/api/v1/in/acme/')
+    expect((await screen.findByLabelText('Webhook address')).textContent).toContain('/api/v1/in/acme/')
   })
 
   it('has a select mode for touch screens and clears it with Escape', async () => {

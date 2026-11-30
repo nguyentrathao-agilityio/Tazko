@@ -185,6 +185,20 @@ async fn an_incoming_webhook_creates_then_updates_a_card_by_its_external_id() {
         again["card"], card,
         "the same external id updates the same card"
     );
+    let kinds: Vec<String> = w
+        .app
+        .state
+        .dbs
+        .tenant("company-a")
+        .unwrap()
+        .read(move |c| {
+            let mut s = c.prepare("SELECT type FROM events WHERE card_id = ?1 ORDER BY id")?;
+            Ok(s.query_map([card], |r| r.get(0))?
+                .collect::<Result<_, _>>()?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(kinds, vec!["card_created", "label_added", "card_updated"]);
 
     let (s, _) = post_raw(&w.app, &url, "not json").await;
     assert_eq!(s, StatusCode::BAD_REQUEST);

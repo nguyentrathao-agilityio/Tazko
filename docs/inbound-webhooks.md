@@ -12,7 +12,7 @@ Content-Type: application/json
 ```
 
 - Answer `201` with `{ "card": 142, "created": true }` for a new card, `200` when a card with the same `id` from this webhook already exists and was updated.
-- `400` the body is not JSON, `413` larger than 64 KB (refused before it is read, so it is not in the delivery log), `422` no title at the mapped place, `409` the board is closed, `429` more than 60 requests a minute to one webhook, or 600 a minute to all webhook addresses of one company (with `Retry-After`), `404` unknown, replaced or turned-off address.
+- `400` the body is not JSON, `413` larger than 64 KB (refused before it is read, so it is not in the delivery log), `422` no title at the mapped place, `409` the board is closed, `429` more than 60 requests a minute to one webhook, or 600 a minute from one client address to the webhooks of one company (with `Retry-After`), `404` unknown, replaced or turned-off address.
 - No cookie or CSRF token is used: the secret in the address is the only credential. Treat the address like a password.
 
 ## Field mapping

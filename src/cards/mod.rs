@@ -67,6 +67,19 @@ pub fn open_list(c: &Connection, board: i64, list: i64) -> rusqlite::Result<bool
     )
 }
 
+pub fn open_list_or_first(c: &Connection, board: i64, list: i64) -> rusqlite::Result<Option<i64>> {
+    if open_list(c, board, list)? {
+        return Ok(Some(list));
+    }
+
+    c.query_row(
+        "SELECT id FROM lists WHERE board_id = ?1 AND archived_at IS NULL ORDER BY position LIMIT 1",
+        [board],
+        |r| r.get(0),
+    )
+    .optional()
+}
+
 pub struct CardRow {
     pub list: i64,
     pub title: String,
@@ -546,20 +559,8 @@ async fn set_archived(
                     params![card, now()],
                 )?;
             } else {
-                let list = if open_list(&tx, id, row.list)? {
-                    row.list
-                } else {
-                    let first: Option<i64> = tx
-                        .query_row(
-                            "SELECT id FROM lists WHERE board_id = ?1 AND archived_at IS NULL ORDER BY position LIMIT 1",
-                            [id],
-                            |r| r.get(0),
-                        )
-                        .optional()?;
-                    match first {
-                        Some(l) => l,
-                        None => return Ok(Err(bad("add a list before restoring cards"))),
-                    }
+                let Some(list) = open_list_or_first(&tx, id, row.list)? else {
+                    return Ok(Err(bad("add a list before restoring cards")));
                 };
                 let pos = end_of_list(&tx, list)?;
                 tx.execute(
