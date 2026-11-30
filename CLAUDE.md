@@ -42,6 +42,7 @@ Tazko is a self-hosted kanban work tracker for several companies: one Rust binar
 ## Clean-room and commit rules
 
 - Tazko is an original work. Never name any other product, vendor or competitor in code, comments, identifiers, strings, tests, fixtures, sample data, docs, commit messages, branch names, package names or UI text. The importer reads "a board export file", described by its fields.
+- Exception: GitHub, GitLab, Slack, Sentry and Read AI may be named only in integration code (src/integrations/ and its tests), the integration settings screens, and integration docs under docs/.
 - Do not copy another product's code, text, icons, colours, templates or help copy, and do not scrape or reverse engineer another product. Work only from `plan.md` and `design/`.
 - Only dependencies under MIT, Apache-2.0, BSD or ISC licences; keep the licence check in CI.
 - Commits and pull requests never mention AI, assistants or code-generation tools: no co-author trailer, no "generated with" line, no session or tool links. The author is the owner's own git identity. `.claude/settings.json` turns automatic attribution off; keep it that way. Messages describe the change in plain words.
