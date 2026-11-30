@@ -16,6 +16,7 @@ pub mod events;
 pub mod files;
 pub mod http;
 pub mod import;
+pub mod inbound;
 pub mod mail;
 pub mod mycards;
 pub mod notifications;

@@ -26,6 +26,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::cards::routes())
         .merge(crate::search::routes())
         .merge(crate::undo::routes())
+        .merge(crate::inbound::routes())
         .merge(crate::settings::routes())
         .merge(crate::realtime::routes())
         .merge(crate::files::routes())

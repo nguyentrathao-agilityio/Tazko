@@ -150,7 +150,7 @@ async fn every_write_route_refuses_a_cookie_request_without_the_csrf_token() {
     };
     let mut open = vec![];
     for (method, path) in &routes {
-        if tazko::auth::CSRF_EXEMPT.contains(&path.as_str()) {
+        if tazko::auth::csrf_exempt(path) {
             continue;
         }
 

@@ -216,6 +216,11 @@ pub static TENANT: Migrations = Migrations {
             name: "0027_undo.sql",
             sql: include_str!("../../migrations/tenant/0027_undo.sql"),
         },
+        Migration {
+            version: 28,
+            name: "0028_inbound_hooks.sql",
+            sql: include_str!("../../migrations/tenant/0028_inbound_hooks.sql"),
+        },
     ],
 };
 
